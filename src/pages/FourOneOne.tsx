@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { useSelectedYear, yearCurrentMonthIndex } from '@/hooks/useSelectedYear';
+import { yearCurrentMonthIndex } from '@/hooks/useSelectedYear';
 import { useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
@@ -222,7 +222,6 @@ const emptyWeekly: Weekly411 = {
 };
 
 const FourOneOne = () => {
-  const { year: currentYear } = useSelectedYear();
   const { user } = useAuth();
   const { isViewingAsAgent, effectiveUserId } = useViewAsAgent();
   const queryUserId = effectiveUserId || user?.id;
@@ -236,6 +235,8 @@ const FourOneOne = () => {
   const lastSavedSnapshotRef = useRef<string>('');
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [currentWeek, setCurrentWeek] = useState(startOfWeek(new Date(), { weekStartsOn: 1 }));
+  // 4-1-1 goals follow the year of the week on screen (its Monday), never the header year dropdown.
+  const weekYear = currentWeek.getFullYear();
   const [weeklyData, setWeeklyData] = useState<Weekly411>({ ...emptyWeekly });
   const [appointmentRecords, setAppointmentRecords] = useState<AppointmentRecord[]>([]);
   const [coachingNote, setCoachingNote] = useState<string | null>(null);
@@ -250,7 +251,7 @@ const FourOneOne = () => {
     notes: '',
   });
   const [annualGoals, setAnnualGoals] = useState<ProductionGoals>({
-    year: currentYear,
+    year: weekYear,
     annual_units_goal: 24,
     annual_gci_goal: 150000,
     annual_volume_goal: 5000000,
@@ -266,7 +267,7 @@ const FourOneOne = () => {
     pipeline_by_month: Array(12).fill(0),
   });
 
-  const currentMonth = yearCurrentMonthIndex(currentYear);
+  const currentMonth = yearCurrentMonthIndex(weekYear);
   const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const weekMonth = currentWeek.getMonth();
 
@@ -332,7 +333,7 @@ const FourOneOne = () => {
       .select('*')
       .eq('user_id', queryUserId)
       .eq('period', 'yearly')
-      .eq('year', currentYear)
+      .eq('year', weekYear)
       .in('goal_type', ['deals_closed', 'revenue']);
     
     const { data: pipelineClients } = await supabase
@@ -344,7 +345,7 @@ const FourOneOne = () => {
     pipelineClients?.forEach(c => {
       if (c.expected_pending_date) {
         const date = new Date(c.expected_pending_date);
-        if (date.getFullYear() === currentYear) {
+        if (date.getFullYear() === weekYear) {
           pipelineByMonth[date.getMonth()]++;
         }
       }
@@ -356,10 +357,10 @@ const FourOneOne = () => {
     const dealsValue = dealsGoal?.target_value || 0;
     const gciValue = gciGoal?.target_value || 0;
     
-    const savedCalcValues = localStorage.getItem(`goalCalcValues_${queryUserId}_${currentYear}`);
+    const savedCalcValues = localStorage.getItem(`goalCalcValues_${queryUserId}_${weekYear}`);
     const falloutRate = savedCalcValues ? JSON.parse(savedCalcValues).fallout_rate ?? 50 : 50;
     
-    const savedMonthlyGoals = localStorage.getItem(`monthlyGoals_${queryUserId}_${currentYear}`);
+    const savedMonthlyGoals = localStorage.getItem(`monthlyGoals_${queryUserId}_${weekYear}`);
     let monthlyDeals = Array(12).fill(dealsValue / 12);
     let monthlyGci = Array(12).fill(gciValue / 12);
     
@@ -390,7 +391,7 @@ const FourOneOne = () => {
       .from('production_goals')
       .select('*')
       .eq('user_id', queryUserId)
-      .eq('year', currentYear)
+      .eq('year', weekYear)
       .maybeSingle();
 
     if (data) {
@@ -401,7 +402,7 @@ const FourOneOne = () => {
     } else {
       // No goals saved for this year yet: start blank so nothing carries over from another year.
       setAnnualGoals({
-        year: currentYear,
+        year: weekYear,
         annual_units_goal: 0,
         annual_gci_goal: 0,
         annual_volume_goal: 0,
@@ -416,7 +417,7 @@ const FourOneOne = () => {
     fetchAnnualGoals();
     fetchSyncedGoals();
     fetchAppointmentRecords();
-  }, [user, queryUserId, currentWeek, currentYear]);
+  }, [user, queryUserId, currentWeek, weekYear]);
 
   // Fetch coaching note for the current week (if one exists)
   useEffect(() => {
@@ -594,6 +595,8 @@ const FourOneOne = () => {
 
     const payload = {
       ...annualGoals,
+      // A new goals row belongs to the year of the week on screen.
+      year: annualGoals.id ? annualGoals.year : weekYear,
       user_id: user.id,
     };
 
@@ -775,6 +778,7 @@ const FourOneOne = () => {
               <h2 className="font-display text-lg font-semibold">
                 Week of {format(currentWeek, 'MMM d, yyyy')}
               </h2>
+              <p className="text-xs text-muted-foreground">Showing {weekYear} goals for this week</p>
               {syncedGoals.deals_goal > 0 && (() => {
                 const conversionRate = (100 - syncedGoals.fallout_rate) / 100;
                 const pipelineNeeded = conversionRate > 0 ? Math.ceil(syncedGoals.monthly_deals[weekMonth] / conversionRate) : 0;
@@ -1394,7 +1398,7 @@ const FourOneOne = () => {
           <Card className="border-primary/10">
             <CardHeader>
               <CardTitle className="text-lg font-display flex items-center gap-2">
-                <Target className="h-5 w-5 text-primary" /> Business Goals ({currentYear})
+                <Target className="h-5 w-5 text-primary" /> Business Goals ({weekYear})
               </CardTitle>
             </CardHeader>
             <CardContent className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
@@ -1428,7 +1432,7 @@ const FourOneOne = () => {
           <Card className="border-green-500/20">
             <CardHeader>
               <CardTitle className="text-lg font-display flex items-center gap-2 text-green-600">
-                <Trophy className="h-5 w-5" /> Personal Goals ({currentYear})
+                <Trophy className="h-5 w-5" /> Personal Goals ({weekYear})
               </CardTitle>
             </CardHeader>
             <CardContent className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">

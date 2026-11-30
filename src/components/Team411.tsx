@@ -1,4 +1,4 @@
-import { useSelectedYear, yearCurrentMonthIndex } from '@/hooks/useSelectedYear';
+import { yearCurrentMonthIndex } from '@/hooks/useSelectedYear';
 import { useEffect, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -94,12 +94,13 @@ const outcomeColors: Record<string, string> = {
 };
 
 const Team411 = () => {
-  const { year: currentYear } = useSelectedYear();
-  const currentMonth = yearCurrentMonthIndex(currentYear);
   const [loading, setLoading] = useState(true);
   const [agents, setAgents] = useState<AgentProfile[]>([]);
   const [selectedAgent, setSelectedAgent] = useState<string>('all');
   const [currentWeek, setCurrentWeek] = useState(startOfWeek(new Date(), { weekStartsOn: 1 }));
+  // Goals follow the year of the week on screen (its Monday), never the header year dropdown.
+  const weekYear = currentWeek.getFullYear();
+  const currentMonth = yearCurrentMonthIndex(weekYear);
   const [weeklyData, setWeeklyData] = useState<Weekly411Data[]>([]);
   const [appointmentRecords, setAppointmentRecords] = useState<AppointmentRecordData[]>([]);
   const [productionGoals, setProductionGoals] = useState<ProductionGoalData[]>([]);
@@ -170,7 +171,7 @@ const Team411 = () => {
       const { data: goals } = await supabase
         .from('production_goals')
         .select('*')
-        .eq('year', currentYear);
+        .eq('year', weekYear);
 
       setProductionGoals(goals || []);
 
@@ -187,7 +188,7 @@ const Team411 = () => {
     };
 
     fetchData();
-  }, [currentWeek, currentYear]);
+  }, [currentWeek, weekYear]);
 
   const calcProgress = (actual: number, goal: number) => goal > 0 ? Math.min(100, (actual / goal) * 100) : 0;
 
@@ -242,9 +243,12 @@ const Team411 = () => {
             <Button variant="outline" size="sm" onClick={() => setCurrentWeek(subWeeks(currentWeek, 1))}>
               <ChevronLeft className="h-4 w-4 mr-1" /> Previous
             </Button>
-            <h2 className="font-display text-lg font-semibold">
-              Week of {format(currentWeek, 'MMM d, yyyy')}
-            </h2>
+            <div className="text-center">
+              <h2 className="font-display text-lg font-semibold">
+                Week of {format(currentWeek, 'MMM d, yyyy')}
+              </h2>
+              <p className="text-xs text-muted-foreground">Showing {weekYear} goals for this week</p>
+            </div>
             <Button variant="outline" size="sm" onClick={() => setCurrentWeek(addWeeks(currentWeek, 1))}>
               Next <ChevronRight className="h-4 w-4 ml-1" />
             </Button>

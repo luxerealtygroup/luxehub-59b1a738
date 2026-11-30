@@ -1,5 +1,7 @@
 import { useSelectedYear, yearCurrentMonthIndex } from '@/hooks/useSelectedYear';
 import { productionKind } from '@/lib/firmDeals';
+import { sumWeightedDeals, formatWeightedDeals } from '@/lib/utils/dealWeight';
+import { useDealMetadata } from '@/hooks/useDealMetadata';
 import { useEffect, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
@@ -62,13 +64,11 @@ interface AgentGoalSummary {
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-/** Last year that uses this card's original (not year-filtered) actuals. */
-const LEGACY_UNFILTERED_YEAR = 2026;
-
 const TeamGoals = () => {
   const { user } = useAuth();
   const { orgId } = useTenant();
   const { year: currentYear } = useSelectedYear();
+  const { metadata: dealMetadata } = useDealMetadata();
   
   const [goals, setGoals] = useState<CompanyGoal | null>(null);
   const [actuals, setActuals] = useState<TeamActuals | null>(null);
@@ -95,7 +95,7 @@ const TeamGoals = () => {
 
   useEffect(() => {
     fetchData();
-  }, [orgId, currentYear]);
+  }, [orgId, currentYear, dealMetadata]);
 
   const fetchData = async () => {
     if (!orgId) return;
@@ -188,29 +188,25 @@ const TeamGoals = () => {
     let companyRevenue = 0;
     let pendingRevenue = 0;
 
-    const fubResponse = await followUpBossApi.getDeals(200, 0);
-    if (fubResponse.success && fubResponse.data?.deals) {
-      const deals = fubResponse.data.deals;
-      // 2026 keeps this card's original all-deals count so its numbers do not move.
-      // Later years use the shared production rule (sold / expected closing date in the year).
-      const legacyAllDeals = currentYear <= LEGACY_UNFILTERED_YEAR;
-      
-      // Closed deals = status is "Won" or similar closed status
-      const closedFubDeals = deals.filter((d: FUBDeal) => legacyAllDeals
-        ? (d.status?.toLowerCase() === 'won' || 
-          d.stageName?.toLowerCase().includes('closed') ||
-          d.stageName?.toLowerCase().includes('won'))
-        : productionKind(d, currentYear) === 'closed'
-      );
-      
-      // Pending deals = only deals with stage "Pending"
-      const pendingFubDeals = deals.filter((d: FUBDeal) => legacyAllDeals
-        ? d.stageName?.toLowerCase() === 'pending'
-        : productionKind(d, currentYear) === 'pending'
-      );
+    // Every FUB deal, paged the same way as the Admin dashboard, so nothing is cut off.
+    const pageSize = 100;
+    const maxPages = 10;
+    const deals: FUBDeal[] = [];
+    for (let page = 0; page < maxPages; page++) {
+      const pageResp = await followUpBossApi.getDeals(pageSize, page * pageSize);
+      if (!pageResp.success || !pageResp.data?.deals) break;
+      deals.push(...pageResp.data.deals);
+      if (pageResp.data.deals.length < pageSize) break;
+    }
+    if (deals.length > 0) {
+      // Shared production rule for every year (same as the Admin dashboard headline):
+      // closed = sold date in the year, pending = expected closing in the year,
+      // conditional is not counted. Units are weighted per the Planning settings lease rule.
+      const closedFubDeals = deals.filter((d: FUBDeal) => productionKind(d, currentYear) === 'closed');
+      const pendingFubDeals = deals.filter((d: FUBDeal) => productionKind(d, currentYear) === 'pending');
 
-      closedDeals = closedFubDeals.length;
-      pendingDeals = pendingFubDeals.length;
+      closedDeals = sumWeightedDeals(closedFubDeals, dealMetadata);
+      pendingDeals = sumWeightedDeals(pendingFubDeals, dealMetadata);
 
       // Total GCI = full commission value from closed deals
       totalGci = closedFubDeals.reduce((sum: number, d: FUBDeal) => 
@@ -583,7 +579,7 @@ const TeamGoals = () => {
               <span className="text-sm font-medium">Sales</span>
             </div>
             <div className="flex justify-between text-sm text-muted-foreground">
-              <span>{actuals?.closedDeals || 0} closed + {actuals?.pendingDeals || 0} pending / {goals?.annual_deals_goal || 0}</span>
+              <span>{formatWeightedDeals(actuals?.closedDeals || 0)} closed + {formatWeightedDeals(actuals?.pendingDeals || 0)} pending / {goals?.annual_deals_goal || 0}</span>
               <span>{Math.round(dealsProgress)}%</span>
             </div>
             <Progress value={Math.min(dealsProgress, 100)} className="h-2" />
