@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pipelineCohortYears, quarterForDate, rollingCalendarQuarters } from '@/lib/pipelineQuarters';
+import { quarterForDate, rollingCalendarQuarters } from '@/lib/pipelineQuarters';
 
 const labels = (now: Date, year?: number) => {
   const p = rollingCalendarQuarters(now, year);
@@ -37,10 +37,5 @@ describe('pipeline quarter cards follow the selected year', () => {
     expect(quarterForDate('2027-04-01', periods)).toBe('next');
     expect(quarterForDate('2026-12-15', periods)).toBeNull();
     expect(quarterForDate('2027-07-01', periods)).toBeNull();
-  });
-
-  it('counts clients entered in the year or the one before, never before 2026', () => {
-    expect(pipelineCohortYears(2026)).toMatchObject({ from: 2026, to: 2026, label: '2026' });
-    expect(pipelineCohortYears(2027)).toMatchObject({ from: 2026, to: 2027, label: '2026–2027' });
   });
 });

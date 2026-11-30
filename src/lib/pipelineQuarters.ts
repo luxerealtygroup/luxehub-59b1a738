@@ -52,19 +52,6 @@ export function rollingCalendarQuarters(now = new Date(), year?: number) {
   };
 }
 
-/** Pipeline clients entered before this year are left out of the quarter cards. */
-export const PIPELINE_COHORT_FIRST_YEAR = 2026;
-
-/**
- * Which entry years count toward a year's quarter cards: the year itself and the one before it
- * (a deal closing early in a year is usually entered late the year before), never earlier than
- * the first cohort year.
- */
-export function pipelineCohortYears(year: number) {
-  const from = Math.min(year, Math.max(PIPELINE_COHORT_FIRST_YEAR, year - 1));
-  return { from, to: year, label: from === year ? `${year}` : `${from}–${year}` };
-}
-
 export function quarterForDate(value: string, periods: ReturnType<typeof rollingCalendarQuarters>) {
   const date = value.slice(0, 10);
   if (date >= periods.current.start && date <= periods.current.end) return 'current' as const;

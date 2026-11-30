@@ -17,6 +17,9 @@ import { Textarea } from '@/components/ui/textarea';
 import { FUBClientSearch } from '@/components/FUBClientSearch';
 import { AgentPortalDialog } from '@/components/AgentPortalDialog';
 import { PipelineGapCard } from '@/components/PipelineGapCard';
+import { formatWeightedDeals } from '@/lib/utils/dealWeight';
+import { useQuarterlyPipelineSummary } from '@/hooks/useQuarterlyPipelineSummary';
+import { dealSourceNote } from '@/components/QuarterlyPipelineSummary';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -552,14 +555,25 @@ const Pipeline = () => {
     { name: 'Q4', months: [9, 10, 11], label: 'Oct-Dec' },
   ];
 
+  // Quarter cards count Follow Up Boss deals by closing date, for the same scope as the Gap Analysis.
+  const quarterScopeIsTeam = canSeeTeam && teamScope;
+  const { summary: quarterSummary, loading: quarterSummaryLoading } = useQuarterlyPipelineSummary(
+    quarterScopeIsTeam ? null : queryUserId,
+    quarterScopeIsTeam || !!queryUserId,
+  );
   const quarterlyProjections = quarters.map((quarter, index) => {
-    const quarterClients = filteredClients.filter((client) => {
-      if (!client.expected_pending_date) return false;
-      // Read the calendar date as written, and count only the header's year.
-      const [pendingYear, pendingMonthNumber] = String(client.expected_pending_date).slice(0, 7).split('-').map(Number);
-      return pendingYear === currentYear && quarter.months.includes(pendingMonthNumber - 1);
-    });
-    return { ...quarter, projectedGci: quarterClients.reduce((sum, c) => sum + c.projected_gci, 0), dealCount: quarterClients.length, isPast: index < qIndex, isCurrent: index === qIndex };
+    const m = quarterSummary?.quarters[index];
+    return {
+      ...quarter,
+      projectedGci: m?.gci ?? 0,
+      volume: m?.volume ?? 0,
+      units: m?.units ?? 0,
+      pending: m?.pending ?? 0,
+      conditional: m?.conditional ?? 0,
+      closed: m?.closed ?? 0,
+      isPast: index < qIndex,
+      isCurrent: index === qIndex,
+    };
   });
 
   if (loading) {
@@ -756,6 +770,7 @@ const Pipeline = () => {
       <Card className="border-gold/20">
         <CardHeader>
           <CardTitle className="text-gold font-display flex items-center gap-2"><Target className="h-5 w-5" />Quarterly Projections — {currentYear}</CardTitle>
+          <p className="text-xs text-muted-foreground">{quarterSummary ? dealSourceNote(quarterSummary) : 'Follow Up Boss deals by closing date'}</p>
         </CardHeader>
         <CardContent>
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
@@ -767,9 +782,13 @@ const Pipeline = () => {
                 </div>
                 <p className="text-xs text-muted-foreground mb-3">{quarter.label}</p>
                 <div className="space-y-2">
-                 <div className="flex justify-between items-center"><span className="text-sm text-muted-foreground">Clients</span><span className="font-medium text-foreground">{quarter.dealCount}</span></div>
-                  <div className="flex justify-between items-center"><span className="text-sm text-muted-foreground">Projected GCI</span><span className="text-green-500 font-medium">{formatCurrency(quarter.projectedGci)}</span></div>
+                  <div className="flex justify-between items-center"><span className="text-sm text-muted-foreground">Units</span><span className="font-medium text-foreground">{quarterSummaryLoading ? '…' : formatWeightedDeals(quarter.units)}</span></div>
+                  <div className="flex justify-between items-center"><span className="text-sm text-muted-foreground">Volume</span><span className="font-medium text-foreground">{quarterSummaryLoading ? '…' : formatCurrency(quarter.volume)}</span></div>
+                  <div className="flex justify-between items-center"><span className="text-sm text-muted-foreground">GCI</span><span className="text-green-500 font-medium">{quarterSummaryLoading ? '…' : formatCurrency(quarter.projectedGci)}</span></div>
                 </div>
+                <p className="mt-3 border-t border-border pt-2 text-xs text-muted-foreground">
+                  Pending {formatWeightedDeals(quarter.pending)} · Conditional {formatWeightedDeals(quarter.conditional)} · Closed {formatWeightedDeals(quarter.closed)}
+                </p>
               </div>
             ))}
           </div>

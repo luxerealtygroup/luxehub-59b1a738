@@ -6,9 +6,10 @@ import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
 import { Target, Users, TrendingDown, Calculator, AlertTriangle, Loader2 } from 'lucide-react';
-import { pipelineCohortYears, rollingCalendarQuarters } from '@/lib/pipelineQuarters';
+import { rollingCalendarQuarters } from '@/lib/pipelineQuarters';
 import { useSelectedYear } from '@/hooks/useSelectedYear';
 import { useQuarterlyPipelineSummary } from '@/hooks/useQuarterlyPipelineSummary';
+import { dealSourceNote } from '@/components/QuarterlyPipelineSummary';
 
 interface Props {
   userId: string | null | undefined;
@@ -62,9 +63,8 @@ export const PipelineGapCard: React.FC<Props> = ({ userId, scopeUserId, readOnly
   // Both quarters follow the header's year and stay inside it.
   const { year } = useSelectedYear();
   const periods = useMemo(() => rollingCalendarQuarters(new Date(), year), [year]);
-  const cohortLabel = pipelineCohortYears(year).label;
   const scope = scopeUserId === undefined ? userId : scopeUserId;
-  const { summary, loading: countsLoading } = useQuarterlyPipelineSummary(scope);
+  const { summary, loading: countsLoading } = useQuarterlyPipelineSummary(scope, scopeUserId === null || !!scope);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -198,8 +198,7 @@ export const PipelineGapCard: React.FC<Props> = ({ userId, scopeUserId, readOnly
           Pipeline Gap Analysis — {periods.current.label} &amp; {periods.next.label}
         </CardTitle>
         <p className="text-xs text-muted-foreground">
-          Entered in {cohortLabel}, excluding lost/cancelled · assigned by actual or linked closing date, then
-          expected closing date · sales 1 unit, leases ⅓ unit (1 if GCI ≥ $4K)
+          {summary ? dealSourceNote(summary) : 'Follow Up Boss deals by closing date'}
         </p>
       </CardHeader>
       <CardContent className="space-y-4">

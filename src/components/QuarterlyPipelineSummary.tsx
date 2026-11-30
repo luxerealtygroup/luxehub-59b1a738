@@ -1,12 +1,21 @@
 import { BarChart3, Loader2 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { useQuarterlyPipelineSummary, QuarterPipelineMetrics } from '@/hooks/useQuarterlyPipelineSummary';
+import { useQuarterlyPipelineSummary, QuarterPipelineMetrics, QuarterPipelineSummary } from '@/hooks/useQuarterlyPipelineSummary';
 import { formatCurrency } from '@/lib/utils';
 import { formatWeightedDeals } from '@/lib/utils/dealWeight';
 
 interface Props {
   agentUserId?: string | null;
   title?: string;
+}
+
+/** One line saying what the quarter cards count; shared with the Pipeline page cards. */
+export function dealSourceNote(summary: Pick<QuarterPipelineSummary, 'undated' | 'noFubLink'>) {
+  if (summary.noFubLink) return 'No Follow Up Boss account is linked, so there are no deals to show.';
+  const undated = summary.undated > 0
+    ? ` · ${summary.undated} pending/conditional ${summary.undated === 1 ? 'deal has' : 'deals have'} no closing date and ${summary.undated === 1 ? 'is' : 'are'} not shown`
+    : '';
+  return `Follow Up Boss deals by closing date · closed by sold date, pending and conditional by expected closing · sales 1 unit, leases ⅓ unit (1 if GCI ≥ $4K)${undated}`;
 }
 
 function MetricPanel({ label, metrics }: { label: string; metrics: QuarterPipelineMetrics }) {
@@ -48,7 +57,7 @@ export default function QuarterlyPipelineSummary({ agentUserId, title = 'Pipelin
         </CardTitle>
         {summary && (
           <p className="text-xs text-muted-foreground">
-            Entered in {summary.cohortLabel}, excluding lost/cancelled · actual or linked closing date, then expected closing date · sales 1 unit, leases ⅓ unit (1 if GCI ≥ $4K)
+            {dealSourceNote(summary)}
           </p>
         )}
       </CardHeader>
