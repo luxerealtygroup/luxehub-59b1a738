@@ -6,12 +6,15 @@ import { loadDeals } from '@/lib/firmDeals';
 import { isDealCreditedTo } from '@/lib/dealAttribution';
 import {
   addQuarterMetrics,
-  bucketDealsByQuarter,
+  bucketDealsByMonth,
+  quartersFromMonths,
   roundQuarterMetrics,
+  type MonthPipelineBucket,
+  type PipelineDealRow,
   type QuarterPipelineMetrics,
 } from '@/lib/fubQuarterPipeline';
 
-export type { QuarterPipelineMetrics };
+export type { QuarterPipelineMetrics, MonthPipelineBucket, PipelineDealRow };
 
 export interface QuarterPipelineSummary {
   current: CalendarQuarter & QuarterPipelineMetrics;
@@ -20,6 +23,10 @@ export interface QuarterPipelineSummary {
   combinedLabel: string;
   /** All four quarters of the selected year, Q1 first. */
   quarters: (CalendarQuarter & QuarterPipelineMetrics)[];
+  /** January..December of the selected year, each with the deals counted in it. */
+  months: MonthPipelineBucket[];
+  /** Pending or conditional deals with no closing date — listed, counted in no month. */
+  undatedDeals: PipelineDealRow[];
   /** Pending or conditional deals with no closing date — left out of every quarter. */
   undated: number;
   /** Deals at other Follow Up Boss stages dated in the year — never counted. */
@@ -70,7 +77,8 @@ export function useQuarterlyPipelineSummary(agentUserId?: string | null, enabled
           ? loaded.deals
           : loaded.deals.filter((d) => isDealCreditedTo(d, fubUserId as number, loaded.attribution));
       }
-      const buckets = bucketDealsByQuarter(deals, year, meta);
+      const byMonth = bucketDealsByMonth(deals, year, meta);
+      const buckets = quartersFromMonths(byMonth);
       const quarters = ([1, 2, 3, 4] as const).map((q) => ({
         ...calendarQuarter(year, q),
         ...roundQuarterMetrics(buckets.quarters[q - 1]),
@@ -83,6 +91,8 @@ export function useQuarterlyPipelineSummary(agentUserId?: string | null, enabled
         combined: roundQuarterMetrics(addQuarterMetrics(current, next)),
         combinedLabel: periods.combinedLabel,
         quarters,
+        months: byMonth.months.map(roundQuarterMetrics),
+        undatedDeals: byMonth.undatedDeals,
         undated: buckets.undated,
         otherStage: buckets.otherStage,
         noFubLink,

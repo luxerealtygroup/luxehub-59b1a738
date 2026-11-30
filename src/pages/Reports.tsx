@@ -9,6 +9,8 @@ import { useHasFUB } from '@/hooks/useHasFUB';
 import { useUserRole } from '@/hooks/useUserRole';
 import { useFubDealMetrics } from '@/hooks/useFubDealMetrics';
 import { useSelectedYear, yearCurrentMonthIndex } from '@/hooks/useSelectedYear';
+import { formatWeightedDeals } from '@/lib/utils/dealWeight';
+import { useQuarterlyPipelineSummary } from '@/hooks/useQuarterlyPipelineSummary';
 import { DebugMetricsPanel } from '@/components/DebugMetricsPanel';
 import { useDemoMode } from '@/hooks/useDemoMode';
 import {
@@ -269,6 +271,12 @@ const Reports = () => {
     return goalSettings.monthlyDeals.slice(startMonth, startMonth + 3).reduce((sum, d) => sum + d, 0);
   };
 
+  // Actual = Follow Up Boss deal units closing in the quarter (closed, pending and conditional).
+  const { summary: quarterPipeline, loading: quarterPipelineLoading } = useQuarterlyPipelineSummary(queryUserId, !demoMode && !!queryUserId);
+  const getPipelineInQuarter = (qIndex: number) =>
+    demoMode ? getClientsInQuarter(qIndex) : quarterPipeline?.quarters[qIndex]?.units ?? 0;
+
+  // Demo workspace only: sample pipeline clients by expected date.
   const getClientsInQuarter = (qIndex: number) => {
     const startMonth = qIndex * 3;
     const endMonth = startMonth + 2;
@@ -516,13 +524,13 @@ const Reports = () => {
               <div>
                 <p className="text-sm font-medium text-foreground mb-3">
                   Pipeline vs Required by Quarter 
-                  <span className="text-xs text-muted-foreground ml-2">({goalSettings.fallout_rate}% fallout rate)</span>
+                  <span className="text-xs text-muted-foreground ml-2">({goalSettings.fallout_rate}% fallout rate · Follow Up Boss deals by closing date)</span>
                 </p>
                 <div className="grid grid-cols-4 gap-3">
                   {['Q1', 'Q2', 'Q3', 'Q4'].map((quarter, qIndex) => {
                     const quarterDeals = getQuarterlyDeals(qIndex);
                     const pipelineNeeded = getPipelineNeeded(quarterDeals);
-                    const currentInQuarter = getClientsInQuarter(qIndex);
+                    const currentInQuarter = getPipelineInQuarter(qIndex);
                     const isOnTrack = currentInQuarter >= pipelineNeeded;
                     return (
                       <div key={quarter} className={`p-3 rounded-lg border text-center ${isOnTrack ? 'bg-green-500/10 border-green-500/30' : 'bg-amber-500/10 border-amber-500/30'}`}>
@@ -534,7 +542,7 @@ const Reports = () => {
                             <AlertCircle className="h-4 w-4 text-amber-400" />
                           )}
                           <span className={`text-lg font-bold ${isOnTrack ? 'text-green-400' : 'text-amber-400'}`}>
-                            {currentInQuarter}
+                            {!demoMode && quarterPipelineLoading ? '…' : formatWeightedDeals(currentInQuarter)}
                           </span>
                           <span className="text-muted-foreground">/</span>
                           <span className="text-lg font-bold text-foreground">{pipelineNeeded}</span>

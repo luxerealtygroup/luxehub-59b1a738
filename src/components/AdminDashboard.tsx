@@ -8,6 +8,8 @@ import { useAuth } from '@/hooks/useAuth';
 import { useTenant } from '@/hooks/useTenant';
 import { followUpBossApi, FUBDeal, FUBDealUser } from '@/lib/api/followUpBoss';
 import { useDealMetadata } from '@/hooks/useDealMetadata';
+import { useQuarterlyPipelineSummary } from '@/hooks/useQuarterlyPipelineSummary';
+import { dealSourceNote } from '@/components/QuarterlyPipelineSummary';
 import { fetchDealAttribution, resolveDealShares } from '@/lib/dealAttribution';
 import { sumWeightedDeals, getDealWeight, formatWeightedDeals, inferDealCategory } from '@/lib/utils/dealWeight';
 import { classifyStage, isConditionalStage } from '@/hooks/useFubDealMetrics';
@@ -129,15 +131,6 @@ interface MonthlyRevenueData {
   pending: number;
 }
 
-interface MonthlyPipelineData {
-  month: string;
-  monthLabel: string;
-  buyers: number;
-  sellers: number;
-  total: number;
-  projectedGci: number;
-}
-
 interface TeamPipelineSummary {
   totalClients: number;
   totalBuyers: number;
@@ -207,10 +200,11 @@ const AdminDashboard = () => {
   const [fubStats, setFubStats] = useState<FUBStats | null>(null);
   const [fubAgents, setFubAgents] = useState<FUBAgentStats[]>([]);
   const [monthlyRevenue, setMonthlyRevenue] = useState<MonthlyRevenueData[]>([]);
-  const [monthlyPipeline, setMonthlyPipeline] = useState<MonthlyPipelineData[]>([]);
   const [companyTransactions, setCompanyTransactions] = useState<CompanyTransaction[]>([]);
   const [portalByFubId, setPortalByFubId] = useState<Map<number, { id: string; status: 'active' | 'invited'; email: string; full_name: string | null; client_type: string | null }>>(new Map());
   const [quarterlyGoals, setQuarterlyGoals] = useState<QuarterlyGoals | null>(null);
+  // Pipeline by Quarter counts Follow Up Boss deals by closing date, team-wide, like Company Pipeline Outlook.
+  const { summary: quarterPipeline, loading: quarterPipelineLoading } = useQuarterlyPipelineSummary(null, isAdmin);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   // Bumped when an admin changes who earned a deal, so the numbers re-read.
@@ -734,36 +728,6 @@ const AdminDashboard = () => {
 
       setStats(companyStats);
 
-      // Build monthly pipeline data
-      const pipelineByMonth = new Map<string, { buyers: number; sellers: number; projectedGci: number }>();
-      (pipelineClients || []).forEach((client: { expected_pending_date?: string; created_at: string; client_type: string; projected_gci?: number }) => {
-        const targetDate = client.expected_pending_date || client.created_at;
-        const monthKey = getMonthKey(targetDate);
-        if (!monthKey) return;
-        const existing = pipelineByMonth.get(monthKey) || { buyers: 0, sellers: 0, projectedGci: 0 };
-        
-        if (client.client_type === 'buyer') {
-          existing.buyers += 1;
-        } else {
-          existing.sellers += 1;
-        }
-        existing.projectedGci += Number(client.projected_gci || 0);
-        
-        pipelineByMonth.set(monthKey, existing);
-      });
-      
-      const monthlyPipelineData = Array.from(pipelineByMonth.entries())
-        .map(([month, data]) => ({
-          month,
-          monthLabel: formatMonthLabel(month),
-          buyers: data.buyers,
-          sellers: data.sellers,
-          total: data.buyers + data.sellers,
-          projectedGci: data.projectedGci,
-        }))
-        .sort((a, b) => a.month.localeCompare(b.month));
-      setMonthlyPipeline(monthlyPipelineData);
-
       setLoading(false);
     };
 
@@ -1170,6 +1134,9 @@ const AdminDashboard = () => {
               <CardTitle className="text-purple-500 font-display flex items-center gap-2">
                 <Calendar className="h-5 w-5" /> Pipeline by Quarter
               </CardTitle>
+              <p className="text-xs text-muted-foreground">
+                {quarterPipeline ? dealSourceNote(quarterPipeline) : 'Follow Up Boss deals by closing date'} · buyers and sellers from the Follow Up Boss pipeline
+              </p>
             </CardHeader>
             <CardContent>
               {(() => {
@@ -1184,38 +1151,42 @@ const AdminDashboard = () => {
                   q4: fallbackQuarterly,
                 };
                 
-                // Define quarters with their months and individual goals
+                // Each quarter's goal, compared with the Follow Up Boss deals closing in it.
                 const quarters = [
-                  { label: 'Q1', months: ['01', '02', '03'], monthNames: 'Jan - Mar', goal: quarterGoals.q1 },
-                  { label: 'Q2', months: ['04', '05', '06'], monthNames: 'Apr - Jun', goal: quarterGoals.q2 },
-                  { label: 'Q3', months: ['07', '08', '09'], monthNames: 'Jul - Sep', goal: quarterGoals.q3 },
-                  { label: 'Q4', months: ['10', '11', '12'], monthNames: 'Oct - Dec', goal: quarterGoals.q4 },
+                  { label: 'Q1', monthNames: 'Jan - Mar', goal: quarterGoals.q1 },
+                  { label: 'Q2', monthNames: 'Apr - Jun', goal: quarterGoals.q2 },
+                  { label: 'Q3', monthNames: 'Jul - Sep', goal: quarterGoals.q3 },
+                  { label: 'Q4', monthNames: 'Oct - Dec', goal: quarterGoals.q4 },
                 ];
-                
-                // Build quarterly data by aggregating monthly data
-                const quarterlyData = quarters.map(quarter => {
-                  const quarterMonths = quarter.months.map(m => `${currentYear}-${m}`);
-                  const monthsData = quarterMonths.map(monthKey => 
-                    monthlyPipeline.find(m => m.month === monthKey)
-                  );
-                  
+
+                const quarterlyData = quarters.map((quarter, index) => {
+                  const m = quarterPipeline?.quarters[index];
                   return {
                     label: quarter.label,
                     monthNames: quarter.monthNames,
-                    buyers: monthsData.reduce((sum, m) => sum + (m?.buyers || 0), 0),
-                    sellers: monthsData.reduce((sum, m) => sum + (m?.sellers || 0), 0),
-                    total: monthsData.reduce((sum, m) => sum + (m?.total || 0), 0),
-                    projectedGci: monthsData.reduce((sum, m) => sum + (m?.projectedGci || 0), 0),
-                    goal: quarter.goal,
+                    buyers: m?.buyers ?? 0,
+                    sellers: m?.sellers ?? 0,
+                    other: m?.other ?? 0,
+                    total: m?.units ?? 0,
+                    projectedGci: m?.gci ?? 0,
+                    goal: Number(quarter.goal) || 0,
                   };
                 });
+
+                if (quarterPipelineLoading) {
+                  return (
+                    <div className="flex items-center justify-center py-8 text-muted-foreground">
+                      <Loader2 className="mr-2 h-5 w-5 animate-spin" /> Loading deals…
+                    </div>
+                  );
+                }
 
                 return (
                   <div className="space-y-4">
                     {quarterlyData.map((quarter) => {
                       const percentage = quarter.goal > 0 ? Math.min((quarter.total / quarter.goal) * 100, 100) : 0;
                       const isOnTrack = quarter.total >= quarter.goal;
-                      const needed = Math.max(0, quarter.goal - quarter.total);
+                      const needed = Math.round(Math.max(0, quarter.goal - quarter.total) * 10) / 10;
 
                       return (
                         <div key={quarter.label} className="space-y-2 p-4 rounded-lg border border-border/50 bg-muted/20">
@@ -1226,11 +1197,11 @@ const AdminDashboard = () => {
                             </div>
                             <div className="flex items-center gap-3 text-sm">
                               <span className={`font-semibold ${isOnTrack ? 'text-green-500' : 'text-gold'}`}>
-                                {quarter.total} / {quarter.goal} clients
+                                {formatWeightedDeals(quarter.total)} / {formatWeightedDeals(quarter.goal)} deals (weighted)
                               </span>
                               {needed > 0 && (
                                 <Badge variant="outline" className="text-xs border-orange-500/50 text-orange-500">
-                                  Need {needed} more
+                                  Need {formatWeightedDeals(needed)} more
                                 </Badge>
                               )}
                               {isOnTrack && quarter.total > 0 && (
@@ -1241,9 +1212,15 @@ const AdminDashboard = () => {
                             </div>
                           </div>
                           <div className="flex items-center gap-4 text-sm">
-                            <span className="text-blue-500">{quarter.buyers} buyers</span>
+                            <span className="text-blue-500">{formatWeightedDeals(quarter.buyers)} buyers</span>
                             <span className="text-muted-foreground">•</span>
-                            <span className="text-purple-500">{quarter.sellers} sellers</span>
+                            <span className="text-purple-500">{formatWeightedDeals(quarter.sellers)} sellers</span>
+                            {quarter.other > 0 && (
+                              <>
+                                <span className="text-muted-foreground">•</span>
+                                <span className="text-muted-foreground">{formatWeightedDeals(quarter.other)} other</span>
+                              </>
+                            )}
                             <span className="text-muted-foreground ml-auto">
                               Projected GCI: <span className="text-green-500 font-medium">{formatCurrency(quarter.projectedGci)}</span>
                             </span>
