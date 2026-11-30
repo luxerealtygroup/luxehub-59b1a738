@@ -6,7 +6,8 @@ import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
 import { Target, Users, TrendingDown, Calculator, AlertTriangle, Loader2 } from 'lucide-react';
-import { rollingCalendarQuarters } from '@/lib/pipelineQuarters';
+import { pipelineCohortYears, rollingCalendarQuarters } from '@/lib/pipelineQuarters';
+import { useSelectedYear } from '@/hooks/useSelectedYear';
 import { useQuarterlyPipelineSummary } from '@/hooks/useQuarterlyPipelineSummary';
 
 interface Props {
@@ -58,7 +59,10 @@ const Metric: React.FC<{ icon: React.ReactNode; label: string; value: React.Reac
 
 export const PipelineGapCard: React.FC<Props> = ({ userId, scopeUserId, readOnly }) => {
   const { toast } = useToast();
-  const periods = useMemo(() => rollingCalendarQuarters(), []);
+  // Both quarters follow the header's year and stay inside it.
+  const { year } = useSelectedYear();
+  const periods = useMemo(() => rollingCalendarQuarters(new Date(), year), [year]);
+  const cohortLabel = pipelineCohortYears(year).label;
   const scope = scopeUserId === undefined ? userId : scopeUserId;
   const { summary, loading: countsLoading } = useQuarterlyPipelineSummary(scope);
 
@@ -180,6 +184,9 @@ export const PipelineGapCard: React.FC<Props> = ({ userId, scopeUserId, readOnly
           tone={settings.goal <= 0 ? 'plain' : gap.onTrack ? 'good' : 'bad'}
         />
       </div>
+      {settings.goal <= 0 && (
+        <p className="text-xs text-muted-foreground">No goal set for {label} yet.</p>
+      )}
     </div>
   );
 
@@ -191,7 +198,7 @@ export const PipelineGapCard: React.FC<Props> = ({ userId, scopeUserId, readOnly
           Pipeline Gap Analysis — {periods.current.label} &amp; {periods.next.label}
         </CardTitle>
         <p className="text-xs text-muted-foreground">
-          Entered in {periods.current.year}, excluding lost/cancelled · assigned by actual or linked closing date, then
+          Entered in {cohortLabel}, excluding lost/cancelled · assigned by actual or linked closing date, then
           expected closing date · sales 1 unit, leases ⅓ unit (1 if GCI ≥ $4K)
         </p>
       </CardHeader>

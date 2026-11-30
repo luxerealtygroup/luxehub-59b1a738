@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useTenant } from '@/hooks/useTenant';
-import { CalendarQuarter, quarterForDate, rollingCalendarQuarters } from '@/lib/pipelineQuarters';
+import { useSelectedYear } from '@/hooks/useSelectedYear';
+import { CalendarQuarter, pipelineCohortYears, quarterForDate, rollingCalendarQuarters } from '@/lib/pipelineQuarters';
 
 interface PipelineRow {
   id: string;
@@ -35,6 +36,8 @@ export interface QuarterPipelineSummary {
   combined: QuarterPipelineMetrics;
   combinedLabel: string;
   cohortYear: number;
+  /** Entry years counted, e.g. "2026" or "2026–2027". */
+  cohortLabel: string;
 }
 
 const emptyMetrics = (): QuarterPipelineMetrics => ({
@@ -80,7 +83,10 @@ const roundMetrics = (metrics: QuarterPipelineMetrics): QuarterPipelineMetrics =
 
 export function useQuarterlyPipelineSummary(agentUserId?: string | null) {
   const { orgId } = useTenant();
-  const periods = useMemo(() => rollingCalendarQuarters(), []);
+  // Both quarters follow the header's year and stay inside it.
+  const { year } = useSelectedYear();
+  const periods = useMemo(() => rollingCalendarQuarters(new Date(), year), [year]);
+  const cohort = useMemo(() => pipelineCohortYears(year), [year]);
   const [summary, setSummary] = useState<QuarterPipelineSummary | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -95,8 +101,8 @@ export function useQuarterlyPipelineSummary(agentUserId?: string | null) {
       .from('pipeline_clients')
       .select('id, user_id, stage, status, client_type, deal_category, projected_sale_amount, projected_gci, expected_pending_date, fub_deal_close_date, fub_deal_stage, fub_deal_price, created_at')
       .eq('org_id', orgId)
-      .gte('created_at', `${periods.current.year}-01-01T00:00:00`)
-      .lt('created_at', `${periods.current.year + 1}-01-01T00:00:00`)
+      .gte('created_at', `${cohort.from}-01-01T00:00:00`)
+      .lt('created_at', `${cohort.to + 1}-01-01T00:00:00`)
       .gte('stage', 1);
     if (agentUserId) query = query.eq('user_id', agentUserId);
 
@@ -141,9 +147,10 @@ export function useQuarterlyPipelineSummary(agentUserId?: string | null) {
       }),
       combinedLabel: periods.combinedLabel,
       cohortYear: periods.current.year,
+      cohortLabel: cohort.label,
     });
     setLoading(false);
-  }, [agentUserId, orgId, periods]);
+  }, [agentUserId, orgId, periods, cohort]);
 
   useEffect(() => {
     void fetchSummary();

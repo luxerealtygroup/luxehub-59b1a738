@@ -46,7 +46,7 @@ import { ActivityRequirementsEngine } from '@/components/ActivityRequirementsEng
 import { PaceTracker } from '@/components/PaceTracker';
 import { aggregate411Rows } from '@/lib/utils/weekly411Fallback';
 import { safe, pct } from '@/components/business-planning/types';
-import { useSelectedYear, yearAsOf } from '@/hooks/useSelectedYear';
+import { useSelectedYear, yearAsOf, yearCurrentMonthIndex } from '@/hooks/useSelectedYear';
 import { useDemoMode } from '@/hooks/useDemoMode';
 import { DEMO_PIPELINE_FULL } from '@/lib/demoData';
 
@@ -543,8 +543,8 @@ const Pipeline = () => {
   const buyerGCI = buyers.reduce((sum, c) => sum + c.projected_gci, 0);
   const sellerGCI = sellers.reduce((sum, c) => sum + c.projected_gci, 0);
 
-  const qMonth = new Date().getMonth();
-  const qIndex = Math.floor(qMonth / 3);
+  // Quarter in progress for the header's year: none for a year not started, all past for a finished year.
+  const qIndex = Math.floor(yearCurrentMonthIndex(currentYear) / 3);
   const quarters = [
     { name: 'Q1', months: [0, 1, 2], label: 'Jan-Mar' },
     { name: 'Q2', months: [3, 4, 5], label: 'Apr-Jun' },
@@ -555,8 +555,9 @@ const Pipeline = () => {
   const quarterlyProjections = quarters.map((quarter, index) => {
     const quarterClients = filteredClients.filter((client) => {
       if (!client.expected_pending_date) return false;
-      const pendingMonth = new Date(client.expected_pending_date).getMonth();
-      return quarter.months.includes(pendingMonth);
+      // Read the calendar date as written, and count only the header's year.
+      const [pendingYear, pendingMonthNumber] = String(client.expected_pending_date).slice(0, 7).split('-').map(Number);
+      return pendingYear === currentYear && quarter.months.includes(pendingMonthNumber - 1);
     });
     return { ...quarter, projectedGci: quarterClients.reduce((sum, c) => sum + c.projected_gci, 0), dealCount: quarterClients.length, isPast: index < qIndex, isCurrent: index === qIndex };
   });
@@ -754,7 +755,7 @@ const Pipeline = () => {
       {/* Quarterly Projections */}
       <Card className="border-gold/20">
         <CardHeader>
-          <CardTitle className="text-gold font-display flex items-center gap-2"><Target className="h-5 w-5" />Quarterly Projections</CardTitle>
+          <CardTitle className="text-gold font-display flex items-center gap-2"><Target className="h-5 w-5" />Quarterly Projections — {currentYear}</CardTitle>
         </CardHeader>
         <CardContent>
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
