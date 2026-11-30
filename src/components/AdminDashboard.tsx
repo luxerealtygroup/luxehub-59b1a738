@@ -1,3 +1,4 @@
+import { useSelectedYear } from '@/hooks/useSelectedYear';
 import { productionKind, dealDate } from '@/lib/firmDeals';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -197,6 +198,7 @@ const formatDashboardDate = (value?: string | null) => {
 };
 
 const AdminDashboard = () => {
+  const { year: selectedYear } = useSelectedYear();
   const navigate = useNavigate();
   const { isAdmin, isLoading: roleLoading } = useUserRole();
   const { user } = useAuth();
@@ -279,7 +281,7 @@ const AdminDashboard = () => {
         // Use shared stage definitions (same as per-agent metrics)
         // Shared 2026 production rule (same as Team Recap): sold date, closed / pending
         // counted, conditional shown separately, leases per the Planning settings rule.
-        const PROD_YEAR = new Date().getFullYear();
+        const PROD_YEAR = selectedYear;
         const closedDeals = deals.filter((d: FUBDeal) => productionKind(d, PROD_YEAR) === 'closed');
         const pendingDeals = deals.filter((d: FUBDeal) => productionKind(d, PROD_YEAR) === 'pending');
         const conditionalDeals = deals.filter((d: FUBDeal) => productionKind(d, PROD_YEAR) === 'conditional');
@@ -564,7 +566,7 @@ const AdminDashboard = () => {
         .from('production_goals')
         .select('*')
         .eq('org_id', orgId)
-        .eq('year', 2026);
+        .eq('year', selectedYear);
 
 
       // Fetch company goals for quarterly seasonality
@@ -572,10 +574,11 @@ const AdminDashboard = () => {
         .from('company_goals')
         .select('*')
         .eq('org_id', orgId)
-        .eq('year', 2026)
+        .eq('year', selectedYear)
         .maybeSingle();
 
       // Parse quarterly goals from company_goals if available
+      setQuarterlyGoals(null);
       if (companyGoalsData?.monthly_goals) {
         const rawData = companyGoalsData.monthly_goals as any;
         // Check if it's the new format with quarterly data
@@ -781,7 +784,7 @@ const AdminDashboard = () => {
     }, 3 * 60 * 1000);
 
     return () => clearInterval(refreshInterval);
-  }, [isAdmin, roleLoading, dealMetadata, attributionVersion, orgId]);
+  }, [isAdmin, roleLoading, dealMetadata, attributionVersion, orgId, selectedYear]);
 
   if (roleLoading || loading) {
     return (
@@ -1065,12 +1068,12 @@ const AdminDashboard = () => {
         </Card>
       </div>
 
-      {/* 2026 Important Dates */}
+      {/* Important Dates for the selected year */}
       <ClosingsCalendar
-        year={2026}
+        year={selectedYear}
         agentNameByFubId={new Map(fubAgents.map(a => [a.id, a.name]))}
         companyView
-        title="2026 Important Dates"
+        title={`${selectedYear} Important Dates`}
       />
 
       {/* Main Dashboard Sections */}
@@ -1170,7 +1173,7 @@ const AdminDashboard = () => {
             </CardHeader>
             <CardContent>
               {(() => {
-                const currentYear = new Date().getFullYear();
+                const currentYear = selectedYear;
                 
                 // Use seasonal quarterly goals if available, otherwise fallback to even distribution
                 const fallbackQuarterly = Math.ceil(teamPipelineSummary.totalDealsGoal / 4);

@@ -1,3 +1,4 @@
+import { useSelectedYear, yearAsOf } from '@/hooks/useSelectedYear';
 import { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -24,16 +25,18 @@ interface Props {
   userId: string | null;
   isReadOnly?: boolean;
   adjustedClosingsNeeded?: number;
+  /** Reporting year the quarter belongs to. Defaults to the year chosen in the header. */
+  year?: number;
 }
 
-function getWeeksRemaining(quarter: number): number {
-  const year = new Date().getFullYear();
+function getWeeksRemaining(quarter: number, year: number): number {
   const quarterEnds: Record<number, string> = {
     1: `${year}-03-31`, 2: `${year}-06-30`,
     3: `${year}-09-30`, 4: `${year}-12-31`,
   };
   const endDate = new Date(quarterEnds[quarter] || quarterEnds[2]);
-  const now = new Date();
+  // Finished year: measured at Dec 31. Year not started: measured from Jan 1. Otherwise today.
+  const now = yearAsOf(year);
   const diffMs = endDate.getTime() - now.getTime();
   return Math.max(1, Math.ceil(diffMs / (7 * 24 * 60 * 60 * 1000)));
 }
@@ -42,12 +45,13 @@ function toRate(pct: number, fallback: number): number {
   return pct > 0 ? pct / 100 : fallback / 100;
 }
 
-export function ActivityRequirementsEngine({ pipelineDeficit, quarter, conversionRates, userId, isReadOnly, adjustedClosingsNeeded }: Props) {
+export function ActivityRequirementsEngine({ pipelineDeficit, quarter, conversionRates, userId, isReadOnly, adjustedClosingsNeeded, year }: Props) {
+  const { year: selectedYear } = useSelectedYear();
   const { user } = useAuth();
   const { toast } = useToast();
   const [sending, setSending] = useState(false);
 
-  const weeksRemaining = getWeeksRemaining(quarter);
+  const weeksRemaining = getWeeksRemaining(quarter, year ?? selectedYear);
   const deficit = Math.max(0, pipelineDeficit);
 
   // Rates (convert from % to decimal, with fallbacks)

@@ -1,3 +1,4 @@
+import { useSelectedYear, yearCurrentMonthIndex } from '@/hooks/useSelectedYear';
 import { useEffect, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -84,8 +85,6 @@ interface ProductionGoalData {
 }
 
 const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const currentYear = 2026;
-const currentMonth = new Date().getMonth();
 
 const outcomeColors: Record<string, string> = {
   'Signed': 'bg-green-500/10 text-green-600 border-green-500/30',
@@ -95,6 +94,8 @@ const outcomeColors: Record<string, string> = {
 };
 
 const Team411 = () => {
+  const { year: currentYear } = useSelectedYear();
+  const currentMonth = yearCurrentMonthIndex(currentYear);
   const [loading, setLoading] = useState(true);
   const [agents, setAgents] = useState<AgentProfile[]>([]);
   const [selectedAgent, setSelectedAgent] = useState<string>('all');
@@ -186,7 +187,7 @@ const Team411 = () => {
     };
 
     fetchData();
-  }, [currentWeek]);
+  }, [currentWeek, currentYear]);
 
   const calcProgress = (actual: number, goal: number) => goal > 0 ? Math.min(100, (actual / goal) * 100) : 0;
 

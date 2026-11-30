@@ -1,3 +1,4 @@
+import { useSelectedYear } from '@/hooks/useSelectedYear';
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
@@ -89,6 +90,7 @@ const stageLabels: Record<number, string> = {
 };
 
 const AgentProfile = () => {
+  const { year: selectedYear } = useSelectedYear();
   const { agentId } = useParams<{ agentId: string }>();
   const navigate = useNavigate();
   const { isAdmin, isLoading: roleLoading } = useUserRole();
@@ -212,7 +214,7 @@ const AgentProfile = () => {
       setActivities(activitiesData || []);
 
       // Fetch goals
-      const currentYear = new Date().getFullYear();
+      const currentYear = selectedYear;
       const { data: goalsData } = await supabase
         .from('production_goals')
         .select('annual_units_goal, annual_gci_goal, annual_volume_goal')
@@ -226,7 +228,7 @@ const AgentProfile = () => {
     };
 
     fetchAgentData();
-  }, [agentId, isAdmin, roleLoading]);
+  }, [agentId, isAdmin, roleLoading, selectedYear]);
 
   if (roleLoading || loading) {
     return (

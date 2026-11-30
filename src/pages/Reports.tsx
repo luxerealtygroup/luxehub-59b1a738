@@ -8,6 +8,7 @@ import { useViewAsAgent } from '@/hooks/useViewAsAgent';
 import { useHasFUB } from '@/hooks/useHasFUB';
 import { useUserRole } from '@/hooks/useUserRole';
 import { useFubDealMetrics } from '@/hooks/useFubDealMetrics';
+import { useSelectedYear, yearCurrentMonthIndex } from '@/hooks/useSelectedYear';
 import { DebugMetricsPanel } from '@/components/DebugMetricsPanel';
 import { useDemoMode } from '@/hooks/useDemoMode';
 import {
@@ -90,9 +91,9 @@ interface Weekly411 {
 }
 
 const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const currentYear = 2026;
 
 const Reports = () => {
+  const { year: currentYear } = useSelectedYear();
   const { user } = useAuth();
   const { effectiveUserId, effectiveFubUserId, viewingAgentName } = useViewAsAgent();
   const { hasFUB } = useHasFUB();
@@ -241,7 +242,7 @@ const Reports = () => {
 
   useEffect(() => {
     fetchAllData();
-  }, [queryUserId]);
+  }, [queryUserId, currentYear]);
 
   // Calculations
   const totalDealsGoal = goalSettings.monthlyDeals.reduce((sum, d) => sum + d, 0);
@@ -352,7 +353,7 @@ const Reports = () => {
   const totalPendingDeals = forecastDeals.filter(d => d.stage === 'under_contract' || d.stage === 'offer').length;
   const totalClosedDeals = forecastDeals.filter(d => d.stage === 'closed').length;
 
-  const currentMonthIdx = new Date().getMonth();
+  const currentMonthIdx = yearCurrentMonthIndex(currentYear);
 
   // Source of Business report data
   const sourceOfBusinessData = dealsWithSource.reduce((acc, deal) => {

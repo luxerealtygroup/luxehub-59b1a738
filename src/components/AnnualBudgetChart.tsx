@@ -1,3 +1,4 @@
+import { useSelectedYear } from '@/hooks/useSelectedYear';
 import { useEffect, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useTenant } from '@/hooks/useTenant';
@@ -14,6 +15,7 @@ interface MonthlyData {
 
 const AnnualBudgetChart = () => {
   const { orgId } = useTenant();
+  const { year: currentYear } = useSelectedYear();
   const [data, setData] = useState<MonthlyData[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -22,7 +24,6 @@ const AnnualBudgetChart = () => {
       if (!orgId) return;
       setLoading(true);
       try {
-        const currentYear = new Date().getFullYear();
 
         // Fetch expenses from company_budget_expenses (scoped to this tenant)
         const { data: expenses, error: expError } = await supabase
@@ -74,7 +75,7 @@ const AnnualBudgetChart = () => {
     };
 
     fetchAnnualBudget();
-  }, [orgId]);
+  }, [orgId, currentYear]);
 
   if (loading) {
     return (

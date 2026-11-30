@@ -45,7 +45,8 @@ import { usePipelineMetrics } from '@/hooks/usePipelineMetrics';
 import { ActivityRequirementsEngine } from '@/components/ActivityRequirementsEngine';
 import { PaceTracker } from '@/components/PaceTracker';
 import { aggregate411Rows } from '@/lib/utils/weekly411Fallback';
-import { currentYear, safe, pct } from '@/components/business-planning/types';
+import { safe, pct } from '@/components/business-planning/types';
+import { useSelectedYear, yearAsOf } from '@/hooks/useSelectedYear';
 import { useDemoMode } from '@/hooks/useDemoMode';
 import { DEMO_PIPELINE_FULL } from '@/lib/demoData';
 
@@ -166,7 +167,9 @@ const Pipeline = () => {
 
 
   // ── Activity Requirements Engine data ──
-  const currentMonth = new Date().getMonth();
+  // Follows the header's year: a finished year is read at December, a year not yet started at January.
+  const { year: currentYear } = useSelectedYear();
+  const currentMonth = yearAsOf(currentYear).getMonth();
   const currentQuarter = Math.floor(currentMonth / 3) + 1;
 
   // Pipeline metrics for deficit calc
@@ -188,7 +191,7 @@ const Pipeline = () => {
     // Fetch conversion rates from 411 data + goals for deficit
     Promise.all([
       supabase.from('weekly_411').select('dials, contacts_made, appointments_held, contracts_signed, calls_actual, appointments_actual, contracts_actual, pipeline_additions')
-        .eq('user_id', queryUserId).gte('week_start_date', `${currentYear}-01-01`),
+        .eq('user_id', queryUserId).gte('week_start_date', `${currentYear}-01-01`).lte('week_start_date', `${currentYear}-12-31`),
       supabase.from('planning_assumptions').select('gci_target, avg_commission, contact_to_appt_rate, appt_to_contract_rate, dials_to_appt_rate, cma_to_listing_rate')
         .eq('user_id', queryUserId).eq('year', currentYear).eq('quarter', currentQuarter).maybeSingle(),
       supabase.from('agent_goals').select('target_value')
@@ -245,7 +248,7 @@ const Pipeline = () => {
       const currentPipeline = pipelineMetrics.clientsInDateRange;
       setPipelineDeficit(Math.max(0, requiredPipeline - currentPipeline));
     });
-  }, [queryUserId, pipelineMetrics.clientsInDateRange]);
+  }, [queryUserId, pipelineMetrics.clientsInDateRange, currentYear, currentQuarter]);
 
   useEffect(() => {
     if (queryUserId || (canSeeTeam && teamScope)) fetchClients();
@@ -906,6 +909,7 @@ const Pipeline = () => {
       <ActivityRequirementsEngine
         pipelineDeficit={pipelineDeficit}
         quarter={currentQuarter}
+        year={currentYear}
         conversionRates={conversionRates}
         userId={queryUserId}
         isReadOnly={isReadOnly}

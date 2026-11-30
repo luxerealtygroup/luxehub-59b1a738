@@ -1,3 +1,5 @@
+import { useSelectedYear, yearCurrentMonthIndex } from '@/hooks/useSelectedYear';
+import { productionKind } from '@/lib/firmDeals';
 import { useEffect, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
@@ -60,10 +62,13 @@ interface AgentGoalSummary {
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+/** Last year that uses this card's original (not year-filtered) actuals. */
+const LEGACY_UNFILTERED_YEAR = 2026;
+
 const TeamGoals = () => {
   const { user } = useAuth();
   const { orgId } = useTenant();
-  const currentYear = 2026;
+  const { year: currentYear } = useSelectedYear();
   
   const [goals, setGoals] = useState<CompanyGoal | null>(null);
   const [actuals, setActuals] = useState<TeamActuals | null>(null);
@@ -90,7 +95,7 @@ const TeamGoals = () => {
 
   useEffect(() => {
     fetchData();
-  }, [orgId]);
+  }, [orgId, currentYear]);
 
   const fetchData = async () => {
     if (!orgId) return;
@@ -159,6 +164,18 @@ const TeamGoals = () => {
           q4: evenQuarterly,
         });
       }
+    } else {
+      // No company goal for this year yet: clear anything left over from another year.
+      setGoals(null);
+      setFormData({
+        annual_deals_goal: 0,
+        annual_gci_goal: 0,
+        annual_volume_goal: 0,
+        annual_revenue_goal: 0,
+        average_sale_price: 0,
+        average_commission_percent: 3,
+      });
+      setQuarterlyDeals({ q1: 0, q2: 0, q3: 0, q4: 0 });
     }
 
     // Fetch FUB deals for actuals (same source as AdminDashboard summary)
@@ -174,17 +191,22 @@ const TeamGoals = () => {
     const fubResponse = await followUpBossApi.getDeals(200, 0);
     if (fubResponse.success && fubResponse.data?.deals) {
       const deals = fubResponse.data.deals;
+      // 2026 keeps this card's original all-deals count so its numbers do not move.
+      // Later years use the shared production rule (sold / expected closing date in the year).
+      const legacyAllDeals = currentYear <= LEGACY_UNFILTERED_YEAR;
       
       // Closed deals = status is "Won" or similar closed status
-      const closedFubDeals = deals.filter((d: FUBDeal) => 
-        d.status?.toLowerCase() === 'won' || 
-        d.stageName?.toLowerCase().includes('closed') ||
-        d.stageName?.toLowerCase().includes('won')
+      const closedFubDeals = deals.filter((d: FUBDeal) => legacyAllDeals
+        ? (d.status?.toLowerCase() === 'won' || 
+          d.stageName?.toLowerCase().includes('closed') ||
+          d.stageName?.toLowerCase().includes('won'))
+        : productionKind(d, currentYear) === 'closed'
       );
       
       // Pending deals = only deals with stage "Pending"
-      const pendingFubDeals = deals.filter((d: FUBDeal) => 
-        d.stageName?.toLowerCase() === 'pending'
+      const pendingFubDeals = deals.filter((d: FUBDeal) => legacyAllDeals
+        ? d.stageName?.toLowerCase() === 'pending'
+        : productionKind(d, currentYear) === 'pending'
       );
 
       closedDeals = closedFubDeals.length;
@@ -360,7 +382,8 @@ const TeamGoals = () => {
   const revenueProgress = goals?.annual_revenue_goal ? (totalRevenue / goals.annual_revenue_goal) * 100 : 0;
 
   // Build chart data for goal vs actual by month
-  const currentMonth = new Date().getMonth();
+  // A finished year shows its actuals on December; a year that has not started shows none.
+  const currentMonth = Math.min(11, yearCurrentMonthIndex(currentYear));
   const monthlyChartData = MONTHS.map((month, index) => {
     const monthlyGoal = goals?.monthly_goals?.[index];
     const isPast = index <= currentMonth;

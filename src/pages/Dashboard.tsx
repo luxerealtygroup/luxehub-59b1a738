@@ -4,6 +4,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useHasFUB } from '@/hooks/useHasFUB';
 import { useViewAsAgent } from '@/hooks/useViewAsAgent';
 import { useFubDealMetrics } from '@/hooks/useFubDealMetrics';
+import { useSelectedYear } from '@/hooks/useSelectedYear';
 import { useDealMetadata } from '@/hooks/useDealMetadata';
 import { formatWeightedDeals } from '@/lib/utils/dealWeight';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -68,7 +69,6 @@ const stageDefinitions: Record<number, { description: string }> = {
 
 const stageOrder = [10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
 const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const currentYear = new Date().getFullYear();
 
 // Circular Progress Ring Component
 const ProgressRing = ({ progress, size = 120, strokeWidth = 8, color = "hsl(var(--gold))" }: { 
@@ -113,6 +113,7 @@ const ProgressRing = ({ progress, size = 120, strokeWidth = 8, color = "hsl(var(
 };
 
 const Dashboard = () => {
+  const { year: currentYear } = useSelectedYear();
   const { user } = useAuth();
   const { hasFUB, loading: hasFUBLoading } = useHasFUB();
   const { toast } = useToast();
@@ -308,7 +309,7 @@ const Dashboard = () => {
     }
 
     return () => { if (refreshInterval) clearInterval(refreshInterval); };
-  }, [dataUserId, hasEffectiveFUB, isViewingAsAgent]);
+  }, [dataUserId, hasEffectiveFUB, isViewingAsAgent, currentYear]);
 
   const syncClientToFUB = async (clientData: typeof newClient) => {
     try {
@@ -522,14 +523,14 @@ const Dashboard = () => {
       {/* Active Listings — address list, agent-scoped */}
       {hasEffectiveFUB && <ActiveListingsCard />}
 
-      {/* 2026 Important Dates — agent-scoped */}
+      {/* Important Dates for the selected year — agent-scoped */}
 
       {effectiveUserId && (
         <ClosingsCalendar
-          year={2026}
+          year={currentYear}
           agentFubUserId={calendarFubUserId}
           agentProfileId={effectiveUserId}
-          title={isViewingAsAgent ? `${viewingAgentName ?? 'Agent'} — 2026 Important Dates` : 'My 2026 Important Dates'}
+          title={isViewingAsAgent ? `${viewingAgentName ?? 'Agent'} — ${currentYear} Important Dates` : `My ${currentYear} Important Dates`}
         />
       )}
 

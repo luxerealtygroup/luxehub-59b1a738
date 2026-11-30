@@ -1,3 +1,4 @@
+import { useSelectedYear } from '@/hooks/useSelectedYear';
 import { useEffect, useState } from 'react';
 import { applyAnnualVolume } from '@/lib/goalVolume';
 import { supabase } from '@/integrations/supabase/client';
@@ -71,8 +72,8 @@ const Goals = () => {
   const { toast } = useToast();
   // Owners/admins may set goals for the agent they are viewing; plain agents only their own.
   const isReadOnly = isViewingAsAgent && !isAdmin;
-  // Year being viewed — 2026 is the live year; 2027 can be set ahead of the new year.
-  const [selectedYear, setSelectedYear] = useState<number>(2026);
+  // Year being viewed — shared with the header's year dropdown, so both stay in step.
+  const { year: selectedYear, setYear: setSelectedYear, availableYears } = useSelectedYear();
   const currentYear = selectedYear;
   const queryUserId = effectiveUserId; // Use effective user for all READ queries
   const targetUserId = effectiveUserId; // Goals always save against the agent being viewed
@@ -498,8 +499,9 @@ const Goals = () => {
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="2026">2026</SelectItem>
-              <SelectItem value="2027">2027</SelectItem>
+              {availableYears.map((y) => (
+                <SelectItem key={y} value={String(y)}>{y}</SelectItem>
+              ))}
             </SelectContent>
           </Select>
           {!isReadOnly && (

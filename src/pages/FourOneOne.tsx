@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import { useSelectedYear, yearCurrentMonthIndex } from '@/hooks/useSelectedYear';
 import { useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
@@ -221,6 +222,7 @@ const emptyWeekly: Weekly411 = {
 };
 
 const FourOneOne = () => {
+  const { year: currentYear } = useSelectedYear();
   const { user } = useAuth();
   const { isViewingAsAgent, effectiveUserId } = useViewAsAgent();
   const queryUserId = effectiveUserId || user?.id;
@@ -248,7 +250,7 @@ const FourOneOne = () => {
     notes: '',
   });
   const [annualGoals, setAnnualGoals] = useState<ProductionGoals>({
-    year: 2026,
+    year: currentYear,
     annual_units_goal: 24,
     annual_gci_goal: 150000,
     annual_volume_goal: 5000000,
@@ -264,8 +266,7 @@ const FourOneOne = () => {
     pipeline_by_month: Array(12).fill(0),
   });
 
-  const currentYear = 2026;
-  const currentMonth = new Date().getMonth();
+  const currentMonth = yearCurrentMonthIndex(currentYear);
   const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const weekMonth = currentWeek.getMonth();
 
@@ -397,6 +398,16 @@ const FourOneOne = () => {
         ...data,
         monthly_goals: (data.monthly_goals as { month: number; focus: string; target: string }[]) || [],
       });
+    } else {
+      // No goals saved for this year yet: start blank so nothing carries over from another year.
+      setAnnualGoals({
+        year: currentYear,
+        annual_units_goal: 0,
+        annual_gci_goal: 0,
+        annual_volume_goal: 0,
+        annual_focus: '',
+        monthly_goals: [],
+      });
     }
     setLoading(false);
   };
@@ -405,7 +416,7 @@ const FourOneOne = () => {
     fetchAnnualGoals();
     fetchSyncedGoals();
     fetchAppointmentRecords();
-  }, [user, queryUserId, currentWeek]);
+  }, [user, queryUserId, currentWeek, currentYear]);
 
   // Fetch coaching note for the current week (if one exists)
   useEffect(() => {
@@ -1383,7 +1394,7 @@ const FourOneOne = () => {
           <Card className="border-primary/10">
             <CardHeader>
               <CardTitle className="text-lg font-display flex items-center gap-2">
-                <Target className="h-5 w-5 text-primary" /> Business Goals (2026)
+                <Target className="h-5 w-5 text-primary" /> Business Goals ({currentYear})
               </CardTitle>
             </CardHeader>
             <CardContent className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
@@ -1417,7 +1428,7 @@ const FourOneOne = () => {
           <Card className="border-green-500/20">
             <CardHeader>
               <CardTitle className="text-lg font-display flex items-center gap-2 text-green-600">
-                <Trophy className="h-5 w-5" /> Personal Goals (2026)
+                <Trophy className="h-5 w-5" /> Personal Goals ({currentYear})
               </CardTitle>
             </CardHeader>
             <CardContent className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">

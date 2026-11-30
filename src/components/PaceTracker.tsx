@@ -9,7 +9,8 @@ import { useToast } from '@/hooks/use-toast';
 import { TrendingUp, TrendingDown, Target, Zap, Loader2, Send, ArrowRight } from 'lucide-react';
 import { formatCurrency, formatNumber } from '@/lib/utils';
 import ReactMarkdown from 'react-markdown';
-import { currentYear, safe } from '@/components/business-planning/types';
+import { safe } from '@/components/business-planning/types';
+import { useSelectedYear, yearAsOf } from '@/hooks/useSelectedYear';
 
 interface PaceData {
   ytdClosedDeals: number;
@@ -49,8 +50,9 @@ interface PaceProjections {
   gapGciQ2: number;
 }
 
-function computePace(data: PaceData): PaceProjections {
-  const today = new Date();
+function computePace(data: PaceData, currentYear: number): PaceProjections {
+  // Finished year: measured to Dec 31. Year not started: measured at Jan 1. Otherwise today.
+  const today = yearAsOf(currentYear);
   const jan1 = new Date(currentYear, 0, 1);
   const dec31 = new Date(currentYear, 11, 31);
   const q2Start = new Date(currentYear, 3, 1);
@@ -74,7 +76,8 @@ function computePace(data: PaceData): PaceProjections {
   const projectedQ2Gci = Math.round(gciPacePerDay * q2TotalDays);
 
   return {
-    daysElapsed,
+    // A year that has not started shows day 0; the maths above still divides by at least 1.
+    daysElapsed: currentYear > new Date().getFullYear() ? 0 : daysElapsed,
     daysRemainingYear,
     projectedYearDeals,
     projectedYearGci,
@@ -102,6 +105,7 @@ interface Props {
 export function PaceTracker({ userId, pipelineDeficit, currentPipelineCount, conversionRates, isReadOnly }: Props) {
   const { user } = useAuth();
   const { toast } = useToast();
+  const { year: currentYear } = useSelectedYear();
   const [paceData, setPaceData] = useState<PaceData | null>(null);
   const [loading, setLoading] = useState(true);
   const [coachLoading, setCoachLoading] = useState(false);
@@ -178,7 +182,7 @@ export function PaceTracker({ userId, pipelineDeficit, currentPipelineCount, con
       currentPipelineCount,
     });
     setLoading(false);
-  }, [userId, pipelineDeficit, currentPipelineCount, conversionRates]);
+  }, [userId, pipelineDeficit, currentPipelineCount, conversionRates, currentYear]);
 
   useEffect(() => { fetchPaceData(); }, [fetchPaceData]);
 
@@ -187,7 +191,7 @@ export function PaceTracker({ userId, pipelineDeficit, currentPipelineCount, con
     setCoachLoading(true);
     setCoachResponse(null);
 
-    const pace = computePace(paceData);
+    const pace = computePace(paceData, currentYear);
 
     try {
       const { data, error } = await supabase.functions.invoke('coach-me', {
@@ -257,7 +261,7 @@ export function PaceTracker({ userId, pipelineDeficit, currentPipelineCount, con
   if (loading) return null;
   if (!paceData || (paceData.annualDealsGoal === 0 && paceData.annualGciGoal === 0 && paceData.q2ClosingsGoal === 0)) return null;
 
-  const pace = computePace(paceData);
+  const pace = computePace(paceData, currentYear);
   const hasAnnualGoal = paceData.annualDealsGoal > 0 || paceData.annualGciGoal > 0;
 
   const cards = [

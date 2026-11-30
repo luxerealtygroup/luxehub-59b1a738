@@ -1,3 +1,4 @@
+import { useSelectedYear } from '@/hooks/useSelectedYear';
 import { useEffect, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
@@ -53,7 +54,10 @@ const CompanyBudget = () => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [selectedMonth, setSelectedMonth] = useState(() => new Date().getMonth() + 1);
-  const [selectedYear, setSelectedYear] = useState(() => new Date().getFullYear());
+  // Starts on the header's year and follows it when it changes; the local picker can still reach other years.
+  const { year: globalYear } = useSelectedYear();
+  const [selectedYear, setSelectedYear] = useState(globalYear);
+  useEffect(() => { setSelectedYear(globalYear); }, [globalYear]);
   const [newCategory, setNewCategory] = useState('');
   const [newAmount, setNewAmount] = useState('');
   const [newNotes, setNewNotes] = useState('');

@@ -1,3 +1,5 @@
+import { useSelectedYear, yearAsOf, yearMonthsElapsed } from '@/hooks/useSelectedYear';
+import { PLAN_YEAR } from '@/lib/planning2027';
 import { useEffect, useState, useMemo } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
@@ -134,20 +136,26 @@ const pctFmt = (num: number, den: number): string => {
   return ((num / den) * 100).toFixed(1) + '%';
 };
 
-const CURRENT_YEAR = new Date().getFullYear();
-const CURRENT_QUARTER = Math.ceil((new Date().getMonth() + 1) / 3);
-const QUARTER_END_DATE: Record<number, string> = {
-  1: `${CURRENT_YEAR}-03-31`,
-  2: `${CURRENT_YEAR}-06-30`,
-  3: `${CURRENT_YEAR}-09-30`,
-  4: `${CURRENT_YEAR}-12-31`,
-};
+/** The recap tab inside 2027 planning always reviews the year before the plan year. */
+const RECAP_YEAR = PLAN_YEAR - 1;
 const QUARTER_RANGE_LABEL: Record<number, string> = {
   1: 'Jan–Mar', 2: 'Apr–Jun', 3: 'Jul–Sep', 4: 'Oct–Dec',
 };
 
 // ── Component ────────────────────────────────────────────────────────────
 const CompanyBusinessPlanning = ({ recap = false }: { recap?: boolean } = {}) => {
+  const { year: selectedYear } = useSelectedYear();
+  // Reporting year: the planning recap stays on the prior year; otherwise the header's year.
+  const CURRENT_YEAR = recap ? RECAP_YEAR : selectedYear;
+  // "Today" for this year: Dec 31 for a finished year, Jan 1 for one not started, now otherwise.
+  const asOf = useMemo(() => yearAsOf(CURRENT_YEAR), [CURRENT_YEAR]);
+  const CURRENT_QUARTER = Math.ceil((asOf.getMonth() + 1) / 3);
+  const QUARTER_END_DATE: Record<number, string> = {
+    1: `${CURRENT_YEAR}-03-31`,
+    2: `${CURRENT_YEAR}-06-30`,
+    3: `${CURRENT_YEAR}-09-30`,
+    4: `${CURRENT_YEAR}-12-31`,
+  };
   const { user } = useAuth();
   const { orgId } = useTenant();
   const { isAdmin } = useUserRole();
@@ -187,7 +195,7 @@ const CompanyBusinessPlanning = ({ recap = false }: { recap?: boolean } = {}) =>
 
   useEffect(() => {
     if (!metaLoading && orgId) fetchAll();
-  }, [metaLoading, orgId]);
+  }, [metaLoading, orgId, CURRENT_YEAR]);
 
   const fetchAll = async () => {
     setLoading(true);
@@ -367,6 +375,8 @@ const CompanyBusinessPlanning = ({ recap = false }: { recap?: boolean } = {}) =>
         avg_agent_production: data.avg_agent_production,
         notes: data.notes || '',
       });
+    } else {
+      setRecruiting({ year: CURRENT_YEAR, quarter: CURRENT_QUARTER, recruiting_leads: 0, interviews: 0, offers: 0, accepted: 0, avg_agent_production: 8, notes: '' });
     }
   };
 
@@ -386,7 +396,8 @@ const CompanyBusinessPlanning = ({ recap = false }: { recap?: boolean } = {}) =>
     // Pipeline = everyone entered this year, Leads included, minus records already
     // finished (closed or dead). The conversion rate covers the same population.
     const yearStart = new Date(CURRENT_YEAR, 0, 1);
-    const enteredThisYear = clients.filter(c => new Date(c.created_at) >= yearStart);
+    const yearEnd = new Date(CURRENT_YEAR + 1, 0, 1);
+    const enteredThisYear = clients.filter(c => { const created = new Date(c.created_at); return created >= yearStart && created < yearEnd; });
     const active = enteredThisYear.filter(c => ACTIVE_PIPELINE_STAGES.includes(Number(c.stage)));
     const leads = active.filter(c => Number(c.stage) === LEAD_STAGE);
 
@@ -413,8 +424,8 @@ const CompanyBusinessPlanning = ({ recap = false }: { recap?: boolean } = {}) =>
   // ── 6. Team conversion rates ──
   const fetchConversions = async () => {
     if (!orgId) return;
-    const fromStr = format(startOfYear(new Date()), 'yyyy-MM-dd');
-    const toStr = format(new Date(), 'yyyy-MM-dd');
+    const fromStr = format(startOfYear(asOf), 'yyyy-MM-dd');
+    const toStr = format(asOf, 'yyyy-MM-dd');
     const { data } = await supabase
       .from('weekly_411')
       .select('week_start_date, user_id, contacts_made, dials, appointments_set, appointments_held, pipeline_additions, contracts_signed, firm_deals, calls_actual, appointments_actual, contracts_actual')
@@ -487,12 +498,12 @@ const CompanyBusinessPlanning = ({ recap = false }: { recap?: boolean } = {}) =>
 
   const avgProd = recruiting.avg_agent_production || 8;
   const agentsNeeded = dealGap > 0 ? Math.ceil(dealGap / avgProd) : 0;
-  const monthsRemaining = Math.max(1, 12 - new Date().getMonth());
+  const monthsRemaining = Math.max(1, 12 - asOf.getMonth());
   const recruitsPerMonth = agentsNeeded > 0 ? (agentsNeeded / monthsRemaining).toFixed(1) : '0';
   const recruitsPerQuarter = agentsNeeded > 0 ? (agentsNeeded / Math.ceil(monthsRemaining / 3)).toFixed(1) : '0';
 
   // Projections (use weighted)
-  const monthsElapsed = new Date().getMonth() + 1;
+  const monthsElapsed = yearMonthsElapsed(CURRENT_YEAR);
   const weightedClosedTotal = metrics?.weightedClosed || 0;
   const weightedPendingTotal = metrics?.weightedPending || 0;
   const projectedClosings = monthsElapsed > 0 ? Math.round(((weightedClosedTotal) / monthsElapsed) * 12 * 100) / 100 : 0;
@@ -584,16 +595,16 @@ const CompanyBusinessPlanning = ({ recap = false }: { recap?: boolean } = {}) =>
 
   // Whole weeks left in the current quarter, floored at 1 so the maths stays usable.
   const weeksLeftInQuarter = Math.max(1, Math.floor(
-    (new Date(QUARTER_END_DATE[quarter]).getTime() - Date.now()) / (7 * 24 * 60 * 60 * 1000),
+    (new Date(QUARTER_END_DATE[quarter]).getTime() - asOf.getTime()) / (7 * 24 * 60 * 60 * 1000),
   ));
   const agentDivisor = Math.max(1, activeAgentCount);
 
   // Actual pace over the last 8 weeks, from the same weekly records.
   const PACE_WEEKS = 8;
   const paceRows = useMemo(() => {
-    const cutoff = format(addWeeks(new Date(), -PACE_WEEKS), 'yyyy-MM-dd');
+    const cutoff = format(addWeeks(asOf, -PACE_WEEKS), 'yyyy-MM-dd');
     return weeklyRows.filter(r => (r.week_start_date || '') >= cutoff);
-  }, [weeklyRows]);
+  }, [weeklyRows, asOf]);
   const pacePerWeek = (metric: Parameters<typeof totalMetric>[1]) =>
     Math.round((totalMetric(paceRows, metric) / PACE_WEEKS) * 10) / 10;
 
@@ -663,7 +674,7 @@ const CompanyBusinessPlanning = ({ recap = false }: { recap?: boolean } = {}) =>
           </CardTitle>
           {isAdmin && (
             <Button size="sm" variant="outline" onClick={() => setGoalDialogOpen(true)}>
-              <Target className="h-4 w-4 mr-1" /> {recap ? 'Edit 2026 company goal' : hasCompanyGoal ? 'Edit company goal' : 'Set company goal'}
+              <Target className="h-4 w-4 mr-1" /> {recap ? `Edit ${CURRENT_YEAR} company goal` : hasCompanyGoal ? 'Edit company goal' : 'Set company goal'}
             </Button>
           )}
         </div>
@@ -694,10 +705,10 @@ const CompanyBusinessPlanning = ({ recap = false }: { recap?: boolean } = {}) =>
         <Tabs defaultValue="performance" className="space-y-4">
           <TabsList className="bg-card border border-border h-auto p-1 flex-wrap">
             <TabsTrigger value="performance" className="flex items-center gap-1 text-xs sm:text-sm">
-              <BarChart3 className="h-3.5 w-3.5" /> {recap ? '2026 Performance' : 'Performance'}
+              <BarChart3 className="h-3.5 w-3.5" /> {recap ? `${CURRENT_YEAR} Performance` : 'Performance'}
             </TabsTrigger>
             <TabsTrigger value="coverage" className="flex items-center gap-1 text-xs sm:text-sm">
-              <Target className="h-3.5 w-3.5" /> {recap ? '2026 Goal Coverage' : 'Goal Coverage'}
+              <Target className="h-3.5 w-3.5" /> {recap ? `${CURRENT_YEAR} Goal Coverage` : 'Goal Coverage'}
             </TabsTrigger>
             {!recap && (<>
             <TabsTrigger value="recruiting" className="flex items-center gap-1 text-xs sm:text-sm">
@@ -708,7 +719,7 @@ const CompanyBusinessPlanning = ({ recap = false }: { recap?: boolean } = {}) =>
             </TabsTrigger>
             </>)}
             <TabsTrigger value="deal-sources" className="flex items-center gap-1 text-xs sm:text-sm">
-              <PieChart className="h-3.5 w-3.5" /> {recap ? '2026 Deal Sources' : 'Deal Sources'}
+              <PieChart className="h-3.5 w-3.5" /> {recap ? `${CURRENT_YEAR} Deal Sources` : 'Deal Sources'}
             </TabsTrigger>
           </TabsList>
 
@@ -812,7 +823,7 @@ const CompanyBusinessPlanning = ({ recap = false }: { recap?: boolean } = {}) =>
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                <GciPaceChart closedDeals={closedDealsList} pendingDeals={pendingDealsList} gciGoal={companyGciGoal} />
+                <GciPaceChart closedDeals={closedDealsList} pendingDeals={pendingDealsList} gciGoal={companyGciGoal} year={CURRENT_YEAR} />
               </CardContent>
             </Card>
           </TabsContent>
@@ -1028,7 +1039,7 @@ const CompanyBusinessPlanning = ({ recap = false }: { recap?: boolean } = {}) =>
           {/* ── TAB 5: Deal Sources ── */}
           <TabsContent value="deal-sources" className="space-y-4">
             <LeadSourceTable />
-            <DealSourcesTab companyDealGoal={companyDealGoal} isAdmin={true} />
+            <DealSourcesTab companyDealGoal={companyDealGoal} isAdmin={true} year={CURRENT_YEAR} />
           </TabsContent>
         </Tabs>
       </CardContent>
@@ -1037,10 +1048,11 @@ const CompanyBusinessPlanning = ({ recap = false }: { recap?: boolean } = {}) =>
 };
 
 // ── GCI Pace Chart ──
-const GciPaceChart = ({ closedDeals, pendingDeals, gciGoal }: { closedDeals: { gci: number; date: string }[]; pendingDeals: { gci: number; date: string }[]; gciGoal: number }) => {
+const GciPaceChart = ({ closedDeals, pendingDeals, gciGoal, year }: { closedDeals: { gci: number; date: string }[]; pendingDeals: { gci: number; date: string }[]; gciGoal: number; year: number }) => {
   const chartData = useMemo(() => {
-    const now = new Date();
-    const currentWeekNum = getWeek(now, { weekStartsOn: 1 });
+    const thisYear = new Date().getFullYear();
+    // Finished year: every week is plotted. Year not started: none. Otherwise up to this week.
+    const currentWeekNum = year < thisYear ? 52 : year > thisYear ? 0 : getWeek(new Date(), { weekStartsOn: 1 });
     const totalWeeks = 52;
     const weeklyTarget = gciGoal / totalWeeks;
 
@@ -1074,7 +1086,7 @@ const GciPaceChart = ({ closedDeals, pendingDeals, gciGoal }: { closedDeals: { g
     }
 
     return weeks;
-  }, [closedDeals, pendingDeals, gciGoal]);
+  }, [closedDeals, pendingDeals, gciGoal, year]);
 
   if (gciGoal === 0) {
     return <p className="text-sm text-muted-foreground text-center py-4">Set a company GCI goal to see the pace chart.</p>;

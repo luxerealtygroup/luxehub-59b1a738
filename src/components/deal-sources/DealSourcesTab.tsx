@@ -1,3 +1,4 @@
+import { useSelectedYear } from '@/hooks/useSelectedYear';
 import { useEffect, useState, useMemo, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
@@ -55,11 +56,13 @@ interface DealSourcesTabProps {
   companyDealGoal: number;
   isAdmin: boolean;
   agentFilter?: string | null; // null = all agents (admin view)
+  /** Reporting year. Defaults to the year chosen in the header. */
+  year?: number;
 }
 
-const CURRENT_YEAR = new Date().getFullYear();
-
-const DealSourcesTab = ({ companyDealGoal, isAdmin, agentFilter }: DealSourcesTabProps) => {
+const DealSourcesTab = ({ companyDealGoal, isAdmin, agentFilter, year }: DealSourcesTabProps) => {
+  const { year: selectedYear } = useSelectedYear();
+  const CURRENT_YEAR = year ?? selectedYear;
   const { user } = useAuth();
   const [categories, setCategories] = useState<SourceCategory[]>([]);
   const [dealSources, setDealSources] = useState<DealSource[]>([]);
@@ -101,14 +104,14 @@ const DealSourcesTab = ({ companyDealGoal, isAdmin, agentFilter }: DealSourcesTa
     setSourceTargets((targetsRes.data || []).map((t: any) => ({ id: t.id, source_category: t.source_category, target_percentage: Number(t.target_percentage) })));
     setProfiles(new Map((profilesRes.data || []).map((p: any) => [p.id, p.full_name || 'Unknown'])));
     setLoading(false);
-  }, []);
+  }, [CURRENT_YEAR]);
 
   useEffect(() => { fetchAll(); }, [fetchAll]);
 
   // ── Date range calculation ──
   const dateRange = useMemo(() => {
     const now = new Date();
-    const y = now.getFullYear();
+    const y = CURRENT_YEAR;
     if (dateFilter === 'ytd') return { start: `${y}-01-01`, end: `${y}-12-31` };
     if (dateFilter === 'q1') return { start: `${y}-01-01`, end: `${y}-03-31` };
     if (dateFilter === 'q2') return { start: `${y}-04-01`, end: `${y}-06-30` };
@@ -120,7 +123,7 @@ const DealSourcesTab = ({ companyDealGoal, isAdmin, agentFilter }: DealSourcesTa
       return { start: past.toISOString().slice(0, 10), end: now.toISOString().slice(0, 10) };
     }
     return { start: `${y}-01-01`, end: `${y}-12-31` };
-  }, [dateFilter]);
+  }, [dateFilter, CURRENT_YEAR]);
 
   // ── Filtered deals ──
   const filtered = useMemo(() => {

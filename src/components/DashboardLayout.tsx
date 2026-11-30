@@ -10,7 +10,8 @@ import { useUserRole } from '@/hooks/useUserRole';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
-import { Eye, Sparkles } from 'lucide-react';
+import { CalendarDays, Eye, Sparkles } from 'lucide-react';
+import { SelectedYearProvider, useSelectedYear } from '@/hooks/useSelectedYear';
 import DemoWorkspace from '@/components/DemoWorkspace';
 
 const ViewAsAgentControls = () => {
@@ -101,6 +102,25 @@ const ViewAsAgentBanner = () => {
   );
 };
 
+const YearSelector = () => {
+  const { year, setYear, availableYears } = useSelectedYear();
+  return (
+    <div className="ml-auto shrink-0">
+      <Select value={String(year)} onValueChange={(v) => setYear(parseInt(v, 10))}>
+        <SelectTrigger aria-label="Year" className="h-8 w-[96px] shrink-0 gap-1 px-2 text-xs">
+          <CalendarDays className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent align="end">
+          {availableYears.map((y) => (
+            <SelectItem key={y} value={String(y)} className="text-xs">{y}</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+};
+
 const DashboardContent = () => {
   const { demoMode } = useDemoMode();
   return (
@@ -113,10 +133,13 @@ const DashboardContent = () => {
               <div className="min-w-0">
                 <h2 className="font-display text-base sm:text-lg text-foreground truncate">Agent Dashboard</h2>
               </div>
-              <ViewAsAgentControls />
-              <DemoModeControls />
-              <div className="shrink-0">
-                {!demoMode && <NotificationsBell />}
+              <div className="ml-auto flex flex-wrap items-center justify-end gap-x-2 gap-y-1 min-w-0">
+                <ViewAsAgentControls />
+                <DemoModeControls />
+                <YearSelector />
+                <div className="shrink-0">
+                  {!demoMode && <NotificationsBell />}
+                </div>
               </div>
             </header>
             {!demoMode && <SetupBanner />}
@@ -135,7 +158,9 @@ const DashboardContent = () => {
 const DashboardLayout = () => (
   <DemoModeProvider>
     <ViewAsAgentProvider>
-      <DashboardContent />
+      <SelectedYearProvider>
+        <DashboardContent />
+      </SelectedYearProvider>
     </ViewAsAgentProvider>
   </DemoModeProvider>
 );
