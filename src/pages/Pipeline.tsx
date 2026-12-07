@@ -17,9 +17,6 @@ import { Textarea } from '@/components/ui/textarea';
 import { FUBClientSearch } from '@/components/FUBClientSearch';
 import { AgentPortalDialog } from '@/components/AgentPortalDialog';
 import { PipelineGapCard } from '@/components/PipelineGapCard';
-import { formatWeightedDeals } from '@/lib/utils/dealWeight';
-import { useQuarterlyPipelineSummary } from '@/hooks/useQuarterlyPipelineSummary';
-import { dealSourceNote } from '@/components/QuarterlyPipelineSummary';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -48,8 +45,7 @@ import { usePipelineMetrics } from '@/hooks/usePipelineMetrics';
 import { ActivityRequirementsEngine } from '@/components/ActivityRequirementsEngine';
 import { PaceTracker } from '@/components/PaceTracker';
 import { aggregate411Rows } from '@/lib/utils/weekly411Fallback';
-import { safe, pct } from '@/components/business-planning/types';
-import { useSelectedYear, yearAsOf, yearCurrentMonthIndex } from '@/hooks/useSelectedYear';
+import { currentYear, safe, pct } from '@/components/business-planning/types';
 import { useDemoMode } from '@/hooks/useDemoMode';
 import { DEMO_PIPELINE_FULL } from '@/lib/demoData';
 
@@ -170,9 +166,7 @@ const Pipeline = () => {
 
 
   // ── Activity Requirements Engine data ──
-  // Follows the header's year: a finished year is read at December, a year not yet started at January.
-  const { year: currentYear } = useSelectedYear();
-  const currentMonth = yearAsOf(currentYear).getMonth();
+  const currentMonth = new Date().getMonth();
   const currentQuarter = Math.floor(currentMonth / 3) + 1;
 
   // Pipeline metrics for deficit calc
@@ -184,10 +178,6 @@ const Pipeline = () => {
   const currQRange = getQDateRange(currentQuarter);
   const pipelineMetrics = usePipelineMetrics({ userId: queryUserId, dateStart: currQRange.start, dateEnd: currQRange.end });
 
-  // The agent's own Follow Up Boss deals by closing date — what the activity deficit is measured against.
-  const { summary: ownQuarterSummary } = useQuarterlyPipelineSummary(queryUserId, !!queryUserId && !demoMode);
-  const ownQuarterUnits = ownQuarterSummary?.quarters[currentQuarter - 1]?.units ?? 0;
-
   // Conversion rates + deficit data
   const [conversionRates, setConversionRates] = useState({ contactToAppt: 0, dialToAppt: 0, apptToPipeline: 0, apptToContract: 0, cmaToListing: 0 });
   const [adjustedClosingsNeeded, setAdjustedClosingsNeeded] = useState(0);
@@ -195,12 +185,10 @@ const Pipeline = () => {
 
   useEffect(() => {
     if (!queryUserId) return;
-    // A slower, older read must not overwrite the numbers of a newer one.
-    let stale = false;
     // Fetch conversion rates from 411 data + goals for deficit
     Promise.all([
       supabase.from('weekly_411').select('dials, contacts_made, appointments_held, contracts_signed, calls_actual, appointments_actual, contracts_actual, pipeline_additions')
-        .eq('user_id', queryUserId).gte('week_start_date', `${currentYear}-01-01`).lte('week_start_date', `${currentYear}-12-31`),
+        .eq('user_id', queryUserId).gte('week_start_date', `${currentYear}-01-01`),
       supabase.from('planning_assumptions').select('gci_target, avg_commission, contact_to_appt_rate, appt_to_contract_rate, dials_to_appt_rate, cma_to_listing_rate')
         .eq('user_id', queryUserId).eq('year', currentYear).eq('quarter', currentQuarter).maybeSingle(),
       supabase.from('agent_goals').select('target_value')
@@ -210,7 +198,6 @@ const Pipeline = () => {
       supabase.from('cma_reports').select('listing_status')
         .eq('user_id', queryUserId),
     ]).then(([w411Res, paRes, agRes, pgRes, cmaRes]) => {
-      if (stale) return;
       const rows = w411Res.data || [];
       const agg = aggregate411Rows(rows);
       const totalDials = agg.dials;
@@ -255,12 +242,10 @@ const Pipeline = () => {
       setAdjustedClosingsNeeded(adjusted);
 
       const requiredPipeline = hasTarget ? Math.ceil(closingsGoal / 0.30) : 0;
-      // Same count as Pipeline Gap Analysis: this agent's Follow Up Boss deal units closing in the quarter.
-      const currentPipeline = Number.isFinite(ownQuarterUnits) ? ownQuarterUnits : 0;
+      const currentPipeline = pipelineMetrics.clientsInDateRange;
       setPipelineDeficit(Math.max(0, requiredPipeline - currentPipeline));
     });
-    return () => { stale = true; };
-  }, [queryUserId, ownQuarterUnits, currentYear, currentQuarter]);
+  }, [queryUserId, pipelineMetrics.clientsInDateRange]);
 
   useEffect(() => {
     if (queryUserId || (canSeeTeam && teamScope)) fetchClients();
@@ -555,8 +540,8 @@ const Pipeline = () => {
   const buyerGCI = buyers.reduce((sum, c) => sum + c.projected_gci, 0);
   const sellerGCI = sellers.reduce((sum, c) => sum + c.projected_gci, 0);
 
-  // Quarter in progress for the header's year: none for a year not started, all past for a finished year.
-  const qIndex = Math.floor(yearCurrentMonthIndex(currentYear) / 3);
+  const qMonth = new Date().getMonth();
+  const qIndex = Math.floor(qMonth / 3);
   const quarters = [
     { name: 'Q1', months: [0, 1, 2], label: 'Jan-Mar' },
     { name: 'Q2', months: [3, 4, 5], label: 'Apr-Jun' },
@@ -564,25 +549,13 @@ const Pipeline = () => {
     { name: 'Q4', months: [9, 10, 11], label: 'Oct-Dec' },
   ];
 
-  // Quarter cards count Follow Up Boss deals by closing date, for the same scope as the Gap Analysis.
-  const quarterScopeIsTeam = canSeeTeam && teamScope;
-  const { summary: quarterSummary, loading: quarterSummaryLoading } = useQuarterlyPipelineSummary(
-    quarterScopeIsTeam ? null : queryUserId,
-    quarterScopeIsTeam || !!queryUserId,
-  );
   const quarterlyProjections = quarters.map((quarter, index) => {
-    const m = quarterSummary?.quarters[index];
-    return {
-      ...quarter,
-      projectedGci: m?.gci ?? 0,
-      volume: m?.volume ?? 0,
-      units: m?.units ?? 0,
-      pending: m?.pending ?? 0,
-      conditional: m?.conditional ?? 0,
-      closed: m?.closed ?? 0,
-      isPast: index < qIndex,
-      isCurrent: index === qIndex,
-    };
+    const quarterClients = filteredClients.filter((client) => {
+      if (!client.expected_pending_date) return false;
+      const pendingMonth = new Date(client.expected_pending_date).getMonth();
+      return quarter.months.includes(pendingMonth);
+    });
+    return { ...quarter, projectedGci: quarterClients.reduce((sum, c) => sum + c.projected_gci, 0), dealCount: quarterClients.length, isPast: index < qIndex, isCurrent: index === qIndex };
   });
 
   if (loading) {
@@ -778,8 +751,7 @@ const Pipeline = () => {
       {/* Quarterly Projections */}
       <Card className="border-gold/20">
         <CardHeader>
-          <CardTitle className="text-gold font-display flex items-center gap-2"><Target className="h-5 w-5" />Quarterly Projections — {currentYear}</CardTitle>
-          <p className="text-xs text-muted-foreground">{quarterSummary ? dealSourceNote(quarterSummary) : 'Follow Up Boss deals by closing date'}</p>
+          <CardTitle className="text-gold font-display flex items-center gap-2"><Target className="h-5 w-5" />Quarterly Projections</CardTitle>
         </CardHeader>
         <CardContent>
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
@@ -791,13 +763,9 @@ const Pipeline = () => {
                 </div>
                 <p className="text-xs text-muted-foreground mb-3">{quarter.label}</p>
                 <div className="space-y-2">
-                  <div className="flex justify-between items-center"><span className="text-sm text-muted-foreground">Units</span><span className="font-medium text-foreground">{quarterSummaryLoading ? '…' : formatWeightedDeals(quarter.units)}</span></div>
-                  <div className="flex justify-between items-center"><span className="text-sm text-muted-foreground">Volume</span><span className="font-medium text-foreground">{quarterSummaryLoading ? '…' : formatCurrency(quarter.volume)}</span></div>
-                  <div className="flex justify-between items-center"><span className="text-sm text-muted-foreground">GCI</span><span className="text-green-500 font-medium">{quarterSummaryLoading ? '…' : formatCurrency(quarter.projectedGci)}</span></div>
+                 <div className="flex justify-between items-center"><span className="text-sm text-muted-foreground">Clients</span><span className="font-medium text-foreground">{quarter.dealCount}</span></div>
+                  <div className="flex justify-between items-center"><span className="text-sm text-muted-foreground">Projected GCI</span><span className="text-green-500 font-medium">{formatCurrency(quarter.projectedGci)}</span></div>
                 </div>
-                <p className="mt-3 border-t border-border pt-2 text-xs text-muted-foreground">
-                  Pending {formatWeightedDeals(quarter.pending)} · Conditional {formatWeightedDeals(quarter.conditional)} · Closed {formatWeightedDeals(quarter.closed)}
-                </p>
               </div>
             ))}
           </div>
@@ -808,63 +776,19 @@ const Pipeline = () => {
       {(() => {
         const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
         const monthlyData = monthNames.map((name, idx) => {
-          const m = quarterSummary?.months[idx];
-          return {
-            name,
-            idx,
-            deals: m?.deals ?? [],
-            units: m?.units ?? 0,
-            buyers: m?.buyers ?? 0,
-            sellers: m?.sellers ?? 0,
-            other: m?.other ?? 0,
-            gci: m?.gci ?? 0,
-          };
+          const monthClients = filteredClients.filter(c => {
+            if (!c.expected_pending_date) return false;
+            return new Date(c.expected_pending_date).getMonth() === idx;
+          });
+          return { name, idx, clients: monthClients, gci: monthClients.reduce((s, c) => s + c.projected_gci, 0) };
         });
-        const undatedDeals = quarterSummary?.undatedDeals ?? [];
-        // -1 before the year starts, 12 once it is over, so no month is "Now" outside the year in progress.
-        const currentMonthIdx = yearCurrentMonthIndex(currentYear);
-        const kindLabel = { closed: 'Closed', pending: 'Pending', conditional: 'Conditional' } as const;
-        const sideLabel = { buyer: 'Buyer', seller: 'Seller', other: 'Other' } as const;
-        const dealTable = (rows: typeof undatedDeals, showDate: boolean) => (
-          <table className="w-full min-w-[720px] text-sm">
-            <thead>
-              <tr className="bg-muted/50 text-left">
-                <th className="px-3 py-2 font-medium text-muted-foreground">Deal</th>
-                <th className="px-3 py-2 font-medium text-muted-foreground">Agent</th>
-                <th className="px-3 py-2 font-medium text-muted-foreground">Side</th>
-                <th className="px-3 py-2 font-medium text-muted-foreground">Stage</th>
-                <th className="px-3 py-2 font-medium text-muted-foreground text-right">Units</th>
-                <th className="px-3 py-2 font-medium text-muted-foreground text-right">Volume</th>
-                <th className="px-3 py-2 font-medium text-muted-foreground text-right">GCI</th>
-                {showDate && <th className="px-3 py-2 font-medium text-muted-foreground">Closing Date</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((d) => (
-                <tr key={d.id} className="border-t border-border/50 hover:bg-muted/30">
-                  <td className="px-3 py-2 font-medium text-foreground">{d.name}</td>
-                  <td className="px-3 py-2 text-muted-foreground">{d.agents || '—'}</td>
-                  <td className="px-3 py-2">
-                    <Badge variant={d.side === 'buyer' ? 'default' : 'secondary'} className="text-xs">
-                      {sideLabel[d.side]}{d.lease ? ' · lease' : ''}
-                    </Badge>
-                  </td>
-                  <td className="px-3 py-2 text-muted-foreground">{kindLabel[d.kind]}</td>
-                  <td className="px-3 py-2 text-right text-foreground">{formatWeightedDeals(Math.round(d.weight * 100) / 100)}</td>
-                  <td className="px-3 py-2 text-right text-foreground">{formatCurrency(d.volume)}</td>
-                  <td className="px-3 py-2 text-right text-green-500 font-medium">{formatCurrency(d.gci)}</td>
-                  {showDate && <td className="px-3 py-2 text-muted-foreground">{safeFormatDate(d.date)}</td>}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        );
+        const unassigned = filteredClients.filter(c => !c.expected_pending_date);
+        const currentMonthIdx = new Date().getMonth();
 
         return (
           <Card className="border-border/50">
             <CardHeader>
-              <CardTitle className="text-foreground font-display flex items-center gap-2"><Calendar className="h-5 w-5 text-primary" />Monthly Pipeline Breakdown — {currentYear}</CardTitle>
-              <p className="text-xs text-muted-foreground">{quarterSummary ? dealSourceNote(quarterSummary) : 'Follow Up Boss deals by closing date'}</p>
+              <CardTitle className="text-foreground font-display flex items-center gap-2"><Calendar className="h-5 w-5 text-primary" />Monthly Pipeline Breakdown</CardTitle>
             </CardHeader>
             <CardContent>
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 mb-4">
@@ -877,38 +801,89 @@ const Pipeline = () => {
                       <span className="text-sm font-medium text-foreground">{m.name.slice(0, 3)}</span>
                       {m.idx === currentMonthIdx && <Badge className="bg-gold text-xs py-0 px-1.5">Now</Badge>}
                     </div>
-                    <div className="text-lg font-bold text-foreground">{quarterSummaryLoading ? '…' : formatWeightedDeals(m.units)}</div>
+                    <div className="text-lg font-bold text-foreground">{m.clients.length}</div>
                     <div className="text-xs text-muted-foreground">{formatCurrency(m.gci)}</div>
-                    <div className="text-xs text-muted-foreground">
-                      {formatWeightedDeals(m.buyers)} buyers · {formatWeightedDeals(m.sellers)} sellers{m.other > 0 ? ` · ${formatWeightedDeals(m.other)} other` : ''}
-                    </div>
                   </div>
                 ))}
               </div>
 
-              {/* Deals counted in each month */}
+              {/* Expanded client list per month */}
               <div className="space-y-4 mt-4">
-                {monthlyData.filter(m => m.deals.length > 0).map((m) => (
+                {monthlyData.filter(m => m.clients.length > 0).map((m) => (
                   <div key={m.name}>
                     <h4 className="text-sm font-semibold text-foreground mb-2 flex items-center gap-2">
                       {m.name}
-                      <Badge variant="outline" className="text-xs">{m.deals.length} deal{m.deals.length !== 1 ? 's' : ''} · {formatWeightedDeals(m.units)} unit{m.units !== 1 ? 's' : ''}</Badge>
+                      <Badge variant="outline" className="text-xs">{m.clients.length} client{m.clients.length !== 1 ? 's' : ''}</Badge>
                       <span className="text-xs text-muted-foreground ml-auto">{formatCurrency(m.gci)} GCI</span>
                     </h4>
                     <div className="rounded-lg border border-border overflow-x-auto [-webkit-overflow-scrolling:touch]">
-                      {dealTable(m.deals, true)}
+                      <table className="w-full min-w-[640px] text-sm">
+                        <thead>
+                          <tr className="bg-muted/50 text-left">
+                            <th className="px-3 py-2 font-medium text-muted-foreground">Client</th>
+                            <th className="px-3 py-2 font-medium text-muted-foreground">Type</th>
+                            <th className="px-3 py-2 font-medium text-muted-foreground">Stage</th>
+                            <th className="px-3 py-2 font-medium text-muted-foreground text-right">Volume</th>
+                            <th className="px-3 py-2 font-medium text-muted-foreground text-right">GCI</th>
+                            <th className="px-3 py-2 font-medium text-muted-foreground">Expected Date</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {m.clients.map((c) => (
+                            <tr key={c.id} className="border-t border-border/50 hover:bg-muted/30">
+                              <td className="px-3 py-2 font-medium text-foreground">
+                                <div>{c.client_name}</div>
+                                {c.client_type === 'seller' && c.property_address && (
+                                  <div className="text-xs text-muted-foreground font-normal">{c.property_address}</div>
+                                )}
+                              </td>
+                              <td className="px-3 py-2"><Badge variant={c.client_type === 'buyer' ? 'default' : 'secondary'} className="text-xs">{c.client_type}</Badge></td>
+                              <td className="px-3 py-2 text-muted-foreground">{stageLabels[c.stage]}</td>
+                              <td className="px-3 py-2 text-right text-foreground">{formatCurrency(c.projected_sale_amount)}</td>
+                              <td className="px-3 py-2 text-right text-green-500 font-medium">{formatCurrency(c.projected_gci)}</td>
+                              <td className="px-3 py-2 text-muted-foreground">{safeFormatDate(c.expected_pending_date)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
                     </div>
                   </div>
                 ))}
 
-                {undatedDeals.length > 0 && (
+                {unassigned.length > 0 && (
                   <div>
                     <h4 className="text-sm font-semibold text-foreground mb-2 flex items-center gap-2">
-                      No Closing Date
-                      <Badge variant="outline" className="text-xs border-amber-500/50 text-amber-500">{undatedDeals.length} deal{undatedDeals.length !== 1 ? 's' : ''}</Badge>
+                      No Date Assigned
+                      <Badge variant="outline" className="text-xs border-amber-500/50 text-amber-500">{unassigned.length} client{unassigned.length !== 1 ? 's' : ''}</Badge>
                     </h4>
                     <div className="rounded-lg border border-amber-500/20 overflow-x-auto [-webkit-overflow-scrolling:touch]">
-                      {dealTable(undatedDeals, false)}
+                      <table className="w-full min-w-[640px] text-sm">
+                        <thead>
+                          <tr className="bg-amber-500/5 text-left">
+                            <th className="px-3 py-2 font-medium text-muted-foreground">Client</th>
+                            <th className="px-3 py-2 font-medium text-muted-foreground">Type</th>
+                            <th className="px-3 py-2 font-medium text-muted-foreground">Stage</th>
+                            <th className="px-3 py-2 font-medium text-muted-foreground text-right">Volume</th>
+                            <th className="px-3 py-2 font-medium text-muted-foreground text-right">GCI</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {unassigned.map((c) => (
+                            <tr key={c.id} className="border-t border-border/50 hover:bg-muted/30">
+                              <td className="px-3 py-2 font-medium text-foreground">
+                                <div>{c.client_name}</div>
+                                {c.client_type === 'seller' && c.property_address && (
+                                  <div className="text-xs text-muted-foreground font-normal">{c.property_address}</div>
+                                )}
+                              </td>
+                              <td className="px-3 py-2"><Badge variant={c.client_type === 'buyer' ? 'default' : 'secondary'} className="text-xs">{c.client_type}</Badge></td>
+                              <td className="px-3 py-2 text-muted-foreground">{stageLabels[c.stage]}</td>
+                              <td className="px-3 py-2 text-right text-foreground">{formatCurrency(c.projected_sale_amount)}</td>
+                              <td className="px-3 py-2 text-right text-green-500 font-medium">{formatCurrency(c.projected_gci)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
                     </div>
                   </div>
                 )}
@@ -931,7 +906,6 @@ const Pipeline = () => {
       <ActivityRequirementsEngine
         pipelineDeficit={pipelineDeficit}
         quarter={currentQuarter}
-        year={currentYear}
         conversionRates={conversionRates}
         userId={queryUserId}
         isReadOnly={isReadOnly}
