@@ -18,6 +18,7 @@ import { Target, DollarSign, TrendingUp, Building2, Edit, Loader2 } from 'lucide
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Legend } from 'recharts';
 import { toast } from 'sonner';
 import { formatCurrency, formatNumber, formatCurrencyCompact } from '@/lib/utils';
+import { loadPlanningGoals, planningStatusLabel, PlanningGoalsResult } from '@/lib/planningGoals';
 
 interface CompanyGoal {
   id: string;
@@ -57,9 +58,47 @@ interface TeamActuals {
 interface AgentGoalSummary {
   agentName: string;
   userId: string;
-  units: number;
-  gci: number;
-  volume: number;
+  /** null = nothing saved; shown as a dash, never as an invented zero. */
+  units: number | null;
+  gci: number | null;
+  volume: number | null;
+  note?: string;
+}
+
+const errorText = (err: unknown): string => {
+  const e = err as { message?: string; details?: string; hint?: string } | null;
+  return [e?.message, e?.details, e?.hint].filter(Boolean).join(' — ') || String(err);
+};
+
+/** Team goal built in memory from the agents' Business Planning tabs; never stored. */
+function goalFromPlanning(planning: PlanningGoalsResult): CompanyGoal {
+  const annualDeals = planning.totals.deals ?? 0;
+  const annualGci = planning.totals.gci ?? 0;
+  const annualVolume = planning.totals.volume ?? 0;
+  const quarterDeals = planning.quarterTotals.map((q) => q.deals);
+  const quarterSum = planning.quarterDealsTotal ?? 0;
+  const monthly: MonthlyGoal[] = MONTHS.map((_, index) => {
+    const q = quarterDeals[Math.floor(index / 3)];
+    // Money follows the quarter shape when there is one, otherwise an even split; deals stay exactly as planned.
+    const share = quarterSum > 0 ? (q ?? 0) / quarterSum / 3 : 1 / 12;
+    return {
+      month: index + 1,
+      deals: quarterSum > 0 ? (q ?? 0) / 3 : annualDeals / 12,
+      gci: Math.round(annualGci * share),
+      volume: Math.round(annualVolume * share),
+      revenue: 0,
+    };
+  });
+  return {
+    id: '',
+    year: planning.year,
+    annual_deals_goal: annualDeals,
+    annual_gci_goal: annualGci,
+    annual_volume_goal: annualVolume,
+    annual_revenue_goal: 0,
+    monthly_goals: monthly,
+    quarterly_deals: quarterSum > 0 ? quarterDeals.map((d, i) => ({ quarter: i + 1, deals: d ?? 0 })) : undefined,
+  };
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -76,6 +115,10 @@ const TeamGoals = () => {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [agentGoals, setAgentGoals] = useState<AgentGoalSummary[]>([]);
+  // Business Planning roll-up for the planning year (null for other years).
+  const [planning, setPlanning] = useState<PlanningGoalsResult | null>(null);
+  // True when the card shows the planning roll-up because no team goal is saved for the year.
+  const [fromPlanning, setFromPlanning] = useState(false);
   
   const [formData, setFormData] = useState({
     annual_deals_goal: 0,
@@ -101,13 +144,28 @@ const TeamGoals = () => {
     if (!orgId) return;
     setLoading(true);
 
+    // Agents' Business Planning figures (planning year only, read-only).
+    let planningData: PlanningGoalsResult | null = null;
+    try {
+      planningData = await loadPlanningGoals(orgId, currentYear);
+    } catch (err) {
+      console.error('Could not read Business Planning goals', err);
+    }
+    setPlanning(planningData);
+
     // Fetch company goals for this tenant only
-    const { data: goalsData } = await supabase
+    const { data: goalsData, error: goalsError } = await supabase
       .from('company_goals')
       .select('*')
       .eq('org_id', orgId)
       .eq('year', currentYear)
       .maybeSingle();
+
+    if (goalsError) {
+      console.error('Could not load team goals', goalsError);
+      toast.error(`Could not load ${currentYear} team goals: ${errorText(goalsError)}`);
+    }
+    setFromPlanning(false);
 
     if (goalsData) {
       // Parse monthly_goals - could be array (old format) or object with monthly/quarterly (new format)
@@ -164,6 +222,21 @@ const TeamGoals = () => {
           q4: evenQuarterly,
         });
       }
+    } else if (planningData && planningData.savedCount > 0) {
+      // No saved team goal for the planning year: show the sum of the agents' plans (in memory only).
+      const derived = goalFromPlanning(planningData);
+      setGoals(derived);
+      setFromPlanning(true);
+      setFormData({
+        annual_deals_goal: derived.annual_deals_goal,
+        annual_gci_goal: derived.annual_gci_goal,
+        annual_volume_goal: derived.annual_volume_goal,
+        annual_revenue_goal: 0,
+        average_sale_price: derived.annual_deals_goal ? Math.round(derived.annual_volume_goal / derived.annual_deals_goal) : 0,
+        average_commission_percent: derived.annual_volume_goal ? (derived.annual_gci_goal / derived.annual_volume_goal) * 100 : 3,
+      });
+      const q = planningData.quarterTotals.map((t) => t.deals ?? 0);
+      setQuarterlyDeals({ q1: q[0], q2: q[1], q3: q[2], q4: q[3] });
     } else {
       // No company goal for this year yet: clear anything left over from another year.
       setGoals(null);
@@ -246,34 +319,60 @@ const TeamGoals = () => {
       pendingRevenue,
     });
 
-    // Fetch all agent production goals for gap analysis
-    const { data: allAgentGoals } = await supabase
+    // Per-agent goals: Business Planning for the planning year, production goals otherwise.
+    const { data: allAgentGoals, error: agentGoalsError } = await supabase
       .from('production_goals')
       .select('user_id, annual_units_goal, annual_gci_goal, annual_volume_goal')
       .eq('org_id', orgId)
       .eq('year', currentYear);
+    if (agentGoalsError) console.error('Could not load agent goals', agentGoalsError);
 
-    const { data: allProfiles } = await supabase
-      .from('profiles')
-      .select('id, full_name');
-
-    if (allAgentGoals && allProfiles) {
-      const profileMap = new Map(allProfiles.map(p => [p.id, p.full_name || 'Unknown']));
-      const summaries: AgentGoalSummary[] = allAgentGoals.map(ag => ({
-        agentName: profileMap.get(ag.user_id) || 'Unknown',
-        userId: ag.user_id,
-        units: ag.annual_units_goal || 0,
-        gci: ag.annual_gci_goal || 0,
-        volume: ag.annual_volume_goal || 0,
+    if (planningData) {
+      // Selling agents only; departed or non-selling people never appear for the planning year.
+      const production = new Map((allAgentGoals || []).map(ag => [ag.user_id, ag]));
+      setAgentGoals(planningData.agents.map(agent => {
+        if (agent.hasPlan) {
+          return { agentName: agent.name, userId: agent.userId, units: agent.deals, gci: agent.gci, volume: agent.volume };
+        }
+        const pg = production.get(agent.userId);
+        return {
+          agentName: agent.name,
+          userId: agent.userId,
+          units: pg ? (pg.annual_units_goal ?? null) : null,
+          gci: pg ? (pg.annual_gci_goal ?? null) : null,
+          volume: pg ? (pg.annual_volume_goal ?? null) : null,
+          note: `No ${currentYear} plan saved`,
+        };
       }));
-      setAgentGoals(summaries);
+    } else {
+      const { data: allProfiles } = await supabase
+        .from('profiles')
+        .select('id, full_name');
+      if (allAgentGoals && allProfiles) {
+        const profileMap = new Map(allProfiles.map(p => [p.id, p.full_name || 'Unknown']));
+        setAgentGoals(allAgentGoals.map(ag => ({
+          agentName: profileMap.get(ag.user_id) || 'Unknown',
+          userId: ag.user_id,
+          units: ag.annual_units_goal || 0,
+          gci: ag.annual_gci_goal || 0,
+          volume: ag.annual_volume_goal || 0,
+        })));
+      } else {
+        setAgentGoals([]);
+      }
     }
 
     setLoading(false);
   };
 
   const handleSave = async () => {
-    if (!user) return;
+    if (saving) return;
+    if (!user || !orgId) {
+      toast.error(!user
+        ? 'Could not save team goals: you are signed out. Sign in again, then save.'
+        : 'Could not save team goals: your brokerage could not be identified. Reload the page and try again.');
+      return;
+    }
     setSaving(true);
 
     // Calculate total from quarterly inputs
@@ -329,35 +428,42 @@ const TeamGoals = () => {
       org_id: orgId,
     };
 
-    if (goals?.id) {
-      const { error } = await supabase
-        .from('company_goals')
-        .update(goalData)
-        .eq('id', goals.id);
-      
-      if (error) {
-        toast.error('Failed to update goals');
-        console.error(error);
-      } else {
-        toast.success('Goals updated');
-        fetchData();
+    try {
+      // Update the row for this brokerage and year if there is one, otherwise create it (never assume either).
+      let rowId = goals?.id || null;
+      if (!rowId) {
+        const { data: existing, error: findError } = await supabase
+          .from('company_goals')
+          .select('id')
+          .eq('org_id', orgId)
+          .eq('year', currentYear)
+          .maybeSingle();
+        if (findError) throw findError;
+        rowId = existing?.id ?? null;
       }
-    } else {
-      const { error } = await supabase
-        .from('company_goals')
-        .insert(goalData);
-      
-      if (error) {
-        toast.error('Failed to save goals');
-        console.error(error);
-      } else {
-        toast.success('Goals saved');
-        fetchData();
-      }
+      const { data, error } = rowId
+        ? await supabase.from('company_goals').update(goalData).eq('id', rowId).select('id')
+        : await supabase.from('company_goals').insert(goalData).select('id');
+      if (error) throw error;
+      if (!data || data.length === 0) throw new Error('not allowed or row not found');
+    } catch (err) {
+      console.error('Failed to save team goals', err);
+      const duplicate = (err as { code?: string })?.code === '23505';
+      toast.error(`Could not save ${currentYear} team goals`, {
+        description: errorText(err) + (duplicate ? ` Team goals for ${currentYear} already exist under another brokerage, and only one set per year can be stored.` : ''),
+        duration: 12000,
+      });
+      setSaving(false);
+      return; // keep the dialog open with what was typed
     }
 
-    setSaving(false);
+    toast.success(`${currentYear} team goals saved`);
     setDialogOpen(false);
+    try {
+      await fetchData();
+    } finally {
+      setSaving(false);
+    }
   };
 
   if (loading) {
@@ -404,7 +510,7 @@ const TeamGoals = () => {
           <DialogTrigger asChild>
             <Button variant="outline" size="sm" className="border-gold/30 text-gold hover:bg-gold/10">
               <Edit className="h-4 w-4 mr-2" />
-              {goals ? 'Edit Goals' : 'Set Goals'}
+              {goals?.id ? 'Edit Goals' : 'Set Goals'}
             </Button>
           </DialogTrigger>
           <DialogContent>
@@ -571,6 +677,20 @@ const TeamGoals = () => {
         </Dialog>
       </CardHeader>
       <CardContent className="space-y-6">
+        {fromPlanning && planning && (
+          <div className="rounded-lg border border-gold/30 bg-gold/5 p-3 text-xs text-muted-foreground space-y-1" data-testid="team-planning-source">
+            <p className="text-sm font-medium text-foreground">From {currentYear} Business Planning — {planningStatusLabel(planning)}</p>
+            <p>Deals, volume and GCI are the sum of the selling agents' plans. Company revenue is not part of those plans, so it stays blank until you set team goals.</p>
+            {planning.missing.length > 0 && (
+              <p>No {currentYear} plan saved: {planning.missing.map(m => m.name).join(', ')}.</p>
+            )}
+            {planning.quarterDealsTotal === null ? (
+              <p>No quarter plan filled in yet, so the months are an even split.</p>
+            ) : planning.quarterDealsTotal !== planning.totals.deals && (
+              <p>Quarter plan totals {formatNumber(planning.quarterDealsTotal)}, annual total {formatNumber(planning.totals.deals)}.</p>
+            )}
+          </div>
+        )}
         {/* Progress Cards */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="space-y-2">
@@ -621,7 +741,7 @@ const TeamGoals = () => {
               <span className="text-sm font-medium">Company Revenue</span>
             </div>
             <div className="flex justify-between text-sm text-muted-foreground">
-              <span>{formatCurrency(totalRevenue)} / {formatCurrency(goals?.annual_revenue_goal)}</span>
+              <span>{formatCurrency(totalRevenue)} / {fromPlanning ? '—' : formatCurrency(goals?.annual_revenue_goal)}</span>
               <span>{Math.round(revenueProgress)}%</span>
             </div>
             <div className="text-xs text-muted-foreground">
@@ -630,14 +750,29 @@ const TeamGoals = () => {
           </div>
         </div>
 
+        {goals?.quarterly_deals && goals.quarterly_deals.length === 4 && (
+          <div className="pt-4 space-y-2" data-testid="team-quarterly-transactions">
+            <h4 className="text-sm font-medium text-muted-foreground">Transaction goals by quarter</h4>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              {goals.quarterly_deals.map((q, i) => (
+                <div key={q.quarter} className="p-3 rounded-lg border border-border bg-muted/20">
+                  <p className="text-xs text-muted-foreground">Q{q.quarter} ({MONTHS[i * 3]}–{MONTHS[i * 3 + 2]})</p>
+                  <p className="text-xl font-bold text-foreground">{formatNumber(q.deals)}</p>
+                  <p className="text-xs text-muted-foreground">about {formatNumber(q.deals / 3, Number.isInteger(q.deals / 3) ? 0 : 1)} a month</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Company vs Agent Goals Gap Analysis */}
         {goals && agentGoals.length > 0 && (
           <div className="pt-4 space-y-3">
-            <h4 className="text-sm font-medium text-muted-foreground">Company Goal vs Agent Goals Gap</h4>
+            <h4 className="text-sm font-medium text-muted-foreground">Company Goal vs Agent Goals Gap{planning ? ` — agent goals from ${currentYear} Business Planning` : ''}</h4>
             {(() => {
-              const totalAgentUnits = agentGoals.reduce((s, a) => s + a.units, 0);
-              const totalAgentGci = agentGoals.reduce((s, a) => s + a.gci, 0);
-              const totalAgentVolume = agentGoals.reduce((s, a) => s + a.volume, 0);
+              const totalAgentUnits = agentGoals.reduce((s, a) => s + (a.units ?? 0), 0);
+              const totalAgentGci = agentGoals.reduce((s, a) => s + (a.gci ?? 0), 0);
+              const totalAgentVolume = agentGoals.reduce((s, a) => s + (a.volume ?? 0), 0);
               const unitsGap = (goals.annual_deals_goal || 0) - totalAgentUnits;
               const gciGap = (goals.annual_gci_goal || 0) - totalAgentGci;
               const volumeGap = (goals.annual_volume_goal || 0) - totalAgentVolume;
@@ -689,10 +824,13 @@ const TeamGoals = () => {
                       <TableBody>
                         {agentGoals.map(ag => (
                           <TableRow key={ag.userId}>
-                            <TableCell className="font-medium">{ag.agentName}</TableCell>
-                            <TableCell className="text-right">{ag.units}</TableCell>
-                            <TableCell className="text-right">{formatCurrency(ag.gci)}</TableCell>
-                            <TableCell className="text-right">{formatCurrency(ag.volume)}</TableCell>
+                            <TableCell className="font-medium">
+                              {ag.agentName}
+                              {ag.note && <span className="block text-xs font-normal text-muted-foreground">{ag.note}</span>}
+                            </TableCell>
+                            <TableCell className="text-right">{ag.units === null ? '—' : formatNumber(ag.units)}</TableCell>
+                            <TableCell className="text-right">{ag.gci === null ? '—' : formatCurrency(ag.gci)}</TableCell>
+                            <TableCell className="text-right">{ag.volume === null ? '—' : formatCurrency(ag.volume)}</TableCell>
                           </TableRow>
                         ))}
                         <TableRow className="border-t-2 border-border font-bold">
@@ -702,7 +840,7 @@ const TeamGoals = () => {
                           <TableCell className="text-right">{formatCurrency(totalAgentVolume)}</TableCell>
                         </TableRow>
                         <TableRow className="font-bold text-gold">
-                          <TableCell>Company Goal</TableCell>
+                          <TableCell>{fromPlanning ? 'Team goal (from Business Planning)' : 'Company Goal'}</TableCell>
                           <TableCell className="text-right">{goals.annual_deals_goal || 0}</TableCell>
                           <TableCell className="text-right">{formatCurrency(goals.annual_gci_goal)}</TableCell>
                           <TableCell className="text-right">{formatCurrency(goals.annual_volume_goal)}</TableCell>
@@ -741,6 +879,9 @@ const TeamGoals = () => {
           <div className="text-center py-8 text-muted-foreground">
             <p>No team goals set for {currentYear}.</p>
             <p className="text-sm mt-1">Click "Set Goals" to create annual targets.</p>
+            {planning && planning.sellingCount > 0 && planning.savedCount === 0 && (
+              <p className="text-sm mt-1">No {currentYear} plan saved yet by: {planning.missing.map(m => m.name).join(', ')}.</p>
+            )}
           </div>
         )}
       </CardContent>
