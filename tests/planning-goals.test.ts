@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/integrations/supabase/client', () => ({ supabase: {} }));
 
-import { buildPlanningGoals, loadPlanningGoals, monthsFromQuarters, planningStatusLabel } from '../src/lib/planningGoals';
+import { buildPlanningGoals, loadPlanningGoals, monthsFromQuarters, planBreakdown, planningStatusLabel, toAgentGoal } from '../src/lib/planningGoals';
 
 const ms = (deals: (number | null)[], gci: (number | null)[]) =>
   deals.map((d, i) => ({ quarter: i + 1, deals: d, gci: gci[i] }));
@@ -61,6 +61,38 @@ describe('planning goals roll-up', () => {
     expect(r.quarterTotals.every((q) => q.deals === null && q.gci === null)).toBe(true);
     expect(monthsFromQuarters([null, 1, 2, 3])).toBeNull();
     expect(monthsFromQuarters([3, 3, 3, 3])!.reduce((a, b) => a + b, 0)).toBe(12);
+  });
+
+  it('gives the Team Goals row and the agent\'s own Goals tab identical numbers', () => {
+    const team = buildPlanningGoals({ year: 2027, sellingAgentIds: ['a', 'b', 'c', 'd'], names, goals, prework });
+    for (const id of ['a', 'b', 'c', 'd']) {
+      const own = toAgentGoal(id, '', goals.find((g) => g.agent_id === id), prework.find((p) => p.agent_id === id));
+      const row = team.agents.find((a) => a.userId === id)!;
+      expect({ deals: own.deals, volume: own.volume, gci: own.gci, quarters: own.quarters })
+        .toEqual({ deals: row.deals, volume: row.volume, gci: row.gci, quarters: row.quarters });
+    }
+    expect(team.agents.find((a) => a.userId === 'd')).toMatchObject({ deals: 17, volume: 7225000, gci: 142857 });
+  });
+
+  it('builds the monthly breakdown from the quarter plan without rescaling to the annual total', () => {
+    const d = toAgentGoal('d', '', goals[3], prework[3]);
+    const b = planBreakdown(d);
+    expect(b.quarterDealsTotal).toBe(12); // annual plan says 17: the page shows a note instead of adjusting
+    expect(d.deals).toBe(17);
+    expect(b.months.map((m) => m.deals)).toEqual(Array(12).fill(1));
+    expect(b.months[0].gci).toBeCloseTo(35714 / 3);
+    expect(b.months.reduce((s, m) => s + m.volume, 0)).toBe(7225000);
+
+    const a = planBreakdown(toAgentGoal('a', '', goals[0], prework[0]));
+    expect([0, 3, 6, 9].map((m) => a.months[m].deals * 3)).toEqual([1, 4, 4, 2]);
+    expect(a.quarterGciTotal).toBe(149974);
+  });
+
+  it('splits the annual plan evenly when no quarter plan was filled in', () => {
+    const b = planBreakdown(toAgentGoal('a', '', goals[0], null));
+    expect(b.hasQuarterDeals).toBe(false);
+    expect(b.quarterDealsTotal).toBeNull();
+    expect(b.months[0].deals).toBeCloseTo(11 / 12);
   });
 
   it('returns nothing for a year that is not the planning year', async () => {

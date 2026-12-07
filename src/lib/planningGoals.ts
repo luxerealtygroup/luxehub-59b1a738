@@ -190,3 +190,38 @@ export async function loadAgentPlanningGoal(userId: string | null | undefined, y
   if (!goal.data) return null;
   return toAgentGoal(userId, '', goal.data as PlanningGoalInput, (prework.data as PlanningPreworkInput | null) ?? null);
 }
+
+export interface PlanBreakdown {
+  /** Twelve months, Jan..Dec. */
+  months: { deals: number; gci: number; volume: number }[];
+  /** True when all four quarters carry a deals figure. */
+  hasQuarterDeals: boolean;
+  hasQuarterGci: boolean;
+  /** Quarter sums exactly as the agent entered them — never rescaled to the annual figure. */
+  quarterDealsTotal: number | null;
+  quarterGciTotal: number | null;
+}
+
+/**
+ * Monthly breakdown for one agent's plan: each quarter's deals and GCI are split
+ * evenly over its three months, exactly as planned (no rescaling to the annual
+ * total). Without a quarter plan the annual figure is split evenly. Volume has
+ * no quarter plan, so it is always an even split of the annual volume.
+ */
+export function planBreakdown(plan: PlanningAgentGoal): PlanBreakdown {
+  const qDeals = monthsFromQuarters(plan.quarters.map((q) => q.deals));
+  const qGci = monthsFromQuarters(plan.quarters.map((q) => q.gci));
+  const volume = Math.max(0, Math.round(plan.volume ?? 0));
+  const base = Math.floor(volume / 12);
+  return {
+    months: Array.from({ length: 12 }, (_, m) => ({
+      deals: qDeals ? qDeals[m] : (plan.deals ?? 0) / 12,
+      gci: qGci ? qGci[m] : (plan.gci ?? 0) / 12,
+      volume: base + (m < volume % 12 ? 1 : 0),
+    })),
+    hasQuarterDeals: !!qDeals,
+    hasQuarterGci: !!qGci,
+    quarterDealsTotal: qDeals ? plan.quarters.reduce((s, q) => s + (q.deals as number), 0) : null,
+    quarterGciTotal: qGci ? plan.quarters.reduce((s, q) => s + (q.gci as number), 0) : null,
+  };
+}

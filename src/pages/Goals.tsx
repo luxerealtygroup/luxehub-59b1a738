@@ -1,7 +1,8 @@
 import { useSelectedYear } from '@/hooks/useSelectedYear';
 import { useEffect, useState } from 'react';
 import { applyAnnualVolume } from '@/lib/goalVolume';
-import { loadAgentPlanningGoal, monthsFromQuarters, PlanningAgentGoal } from '@/lib/planningGoals';
+import { loadAgentPlanningGoal, planBreakdown, PlanningAgentGoal } from '@/lib/planningGoals';
+import { Link } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useViewAsAgent } from '@/hooks/useViewAsAgent';
@@ -129,7 +130,8 @@ const Goals = () => {
   );
   const [planRowId, setPlanRowId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  // Set while the figures on screen come from the agent's Business Planning tab, not a saved goal.
+  // Set when the agent on screen has a Business Planning row for this year: deals, volume and GCI
+  // then always come from that plan (read-only here), whatever older goal rows say.
   const [planSource, setPlanSource] = useState<PlanningAgentGoal | null>(null);
   const [auditEntries, setAuditEntries] = useState<AgentGoalAuditEntry[]>([]);
   
@@ -274,24 +276,20 @@ const Goals = () => {
       return { ...goal, focus: fourOneOneGoal?.focus || goal.focus || '', target: fourOneOneGoal?.target || goal.target || '' };
     };
 
-    // Nothing saved yet (or only blanks/zeros): show the agent's own Business Planning figures instead.
-    const savedHasValues = dealsValue > 0 || gciValue > 0 || volumeValue > 0
-      || (!!effectivePlan && (sumOf(effectivePlan, 'volume') > 0 || sumOf(effectivePlan, 'deals') > 0 || sumOf(effectivePlan, 'gci') > 0));
+    // Planning year: an agent with a Business Planning row always shows that plan's deals, volume and GCI.
+    // Older rows in agent_goals / production_goals are ignored for display and are not rewritten.
     let fromPlanning: PlanningAgentGoal | null = null;
-    if (!savedHasValues) {
-      try {
-        fromPlanning = await loadAgentPlanningGoal(queryUserId, currentYear);
-      } catch (err) {
-        console.error('Could not read Business Planning goals', err);
-      }
+    try {
+      fromPlanning = await loadAgentPlanningGoal(queryUserId, currentYear);
+    } catch (err) {
+      console.error('Could not read Business Planning goals', err);
+      toast({ title: 'Could not read Business Planning', description: errorText(err), variant: 'destructive' });
     }
     if (fromPlanning && (fromPlanning.deals !== null || fromPlanning.volume !== null || fromPlanning.gci !== null)) {
       const pDeals = fromPlanning.deals ?? 0;
       const pVolume = Math.round(fromPlanning.volume ?? 0);
       const pGci = fromPlanning.gci ?? 0;
       const calc = effectiveAssumptions || { avg_sale_price: 350000, commission_rate: 3, split_percent: 70, fallout_rate: 50 };
-      const quarterDeals = monthsFromQuarters(fromPlanning.quarters.map(q => q.deals));
-      const quarterGci = monthsFromQuarters(fromPlanning.quarters.map(q => q.gci));
       setAnnualGoals({
         volume_goal: pVolume, deals_goal: pDeals, gci_goal: pGci,
         avg_sale_price: calc.avg_sale_price, commission_rate: calc.commission_rate,
@@ -304,11 +302,7 @@ const Goals = () => {
         avg_sale_price: String(calc.avg_sale_price), commission_rate: String(calc.commission_rate),
         split_percent: String(calc.split_percent), fallout_rate: String(calc.fallout_rate ?? 50),
       });
-      setMonthlyGoals(
-        applyAnnualVolume(createDefaultMonthlyGoals(pDeals, pGci), pVolume)
-          .map((m, i) => ({ ...m, deals: quarterDeals ? quarterDeals[i] : m.deals, gci: quarterGci ? quarterGci[i] : m.gci }))
-          .map(mergeFocus),
-      );
+      setMonthlyGoals(planBreakdown(fromPlanning).months.map((m) => ({ ...m, focus: '', target: '' })).map(mergeFocus));
       setPlanSource(fromPlanning);
       return;
     }
@@ -435,6 +429,37 @@ const Goals = () => {
       updatedMonths = updatedMonths.map((m) => ({ ...m, gci: gciTarget / 12 }));
     }
 
+    // Planning-year agents: deals, volume and GCI belong to Business Planning, so only the
+    // planning assumptions are saved here. Nothing is written to the goal rows.
+    if (planSource) {
+      setSaving(true);
+      try {
+        const savedPlanId = await writePlan({
+          plan_assumptions: { avg_sale_price: avgPrice, commission_rate: commRate, split_percent: splitPct, fallout_rate: falloutRate },
+        }, planRowId);
+        setPlanRowId(savedPlanId);
+      } catch (err) {
+        console.error('Failed to save planning assumptions', err);
+        toast({ title: `Could not save ${currentYear} assumptions`, description: errorText(err), variant: 'destructive' });
+        setSaving(false);
+        return; // keep the dialog open with what was typed
+      }
+      if (editingOnBehalf) {
+        await logAgentGoalChanges({
+          agentUserId: targetUserId,
+          changedBy: user.id,
+          year: currentYear,
+          changes: [{ field: 'plan_assumptions', oldValue: 'previous', newValue: 'updated' }],
+        });
+        loadAudit();
+      }
+      setAnnualGoals((prev) => ({ ...prev, avg_sale_price: avgPrice, commission_rate: commRate, split_percent: splitPct, fallout_rate: falloutRate }));
+      setShowSetup(false);
+      toast({ title: `${currentYear} assumptions saved` });
+      setSaving(false);
+      return;
+    }
+
     /** Update the yearly goal row if one exists for this agent and year, otherwise create it. */
     const saveYearlyGoal = async (goalType: 'deals_closed' | 'revenue', target: number, current: number, existingId?: string) => {
       const label = goalType === 'deals_closed' ? 'Deals goal' : 'GCI goal';
@@ -528,9 +553,10 @@ const Goals = () => {
   const totalDealsGoal = monthlyGoals.reduce((sum, m) => sum + (m.deals || 0), 0);
   // While showing Business Planning figures the annual plan GCI is the goal, even if the quarter plan adds up differently.
   const totalGciGoal = planSource && annualGoals.gci_goal > 0 ? annualGoals.gci_goal : monthlyGoals.reduce((sum, m) => sum + (m.gci || 0), 0);
-  const planQuarterDeals = planSource ? planSource.quarters.map(q => q.deals) : [];
-  const planQuarterDealsTotal = planQuarterDeals.length === 4 && planQuarterDeals.every(q => q !== null)
-    ? planQuarterDeals.reduce((a: number, b) => a + (b as number), 0) : null;
+  const planSplit = planSource ? planBreakdown(planSource) : null;
+  const planQuarterDealsTotal = planSplit ? planSplit.quarterDealsTotal : null;
+  const planQuarterGciTotal = planSplit ? planSplit.quarterGciTotal : null;
+  const lockedToPlan = !!planSource;
   
   const dealsProgress = totalDealsGoal > 0 
     ? Math.min(100, Math.round((actualMetrics.deals_closed / totalDealsGoal) * 100))
@@ -617,7 +643,7 @@ const Goals = () => {
               className="border-gold/30 text-gold hover:bg-gold/10"
               onClick={() => setShowSetup(true)}
             >
-              <Edit2 className="h-4 w-4 mr-2" /> {hasGoalsSet ? 'Edit Goals' : 'Set Goals'}
+              <Edit2 className="h-4 w-4 mr-2" /> {lockedToPlan ? 'Planning Assumptions' : hasGoalsSet ? 'Edit Goals' : 'Set Goals'}
             </Button>
           )}
         </div>
@@ -626,14 +652,20 @@ const Goals = () => {
       {planSource && (
         <div className="rounded-lg border border-gold/30 bg-gold/5 p-3 text-sm" data-testid="planning-source-note">
           <p className="font-medium text-foreground">
-            {editingOnBehalf ? `From ${viewingAgentName}'s` : 'From your'} {currentYear} Business Planning{planSource.status ? ` (${planSource.status})` : ''}
+            {editingOnBehalf ? `From ${viewingAgentName ? `${viewingAgentName}'s` : "this agent's"}` : 'From your'} {currentYear} Business Planning — edit it in{' '}
+            <Link to="/dashboard/business-planning" className="text-gold underline underline-offset-2">Business Planning</Link>
           </p>
           <p className="text-xs text-muted-foreground mt-1">
-            {planSource.deals === null ? '—' : formatNumber(planSource.deals)} deals · {planSource.volume === null ? '—' : formatCurrency(planSource.volume)} volume · {planSource.gci === null ? '—' : formatCurrency(planSource.gci)} GCI.
-            {' '}Nothing has been saved on this page yet — use {hasGoalsSet ? 'Edit Goals' : 'Set Goals'} to save different numbers.
+            {planSource.deals === null ? '—' : formatNumber(planSource.deals)} deals · {planSource.volume === null ? '—' : formatCurrency(planSource.volume)} volume · {planSource.gci === null ? '—' : formatCurrency(planSource.gci)} GCI{planSource.status ? ` (plan status: ${planSource.status})` : ''}.
           </p>
           {planQuarterDealsTotal !== null && planSource.deals !== null && planQuarterDealsTotal !== planSource.deals && (
-            <p className="text-xs text-muted-foreground mt-1">Quarter plan totals {formatNumber(planQuarterDealsTotal)}, annual total {formatNumber(planSource.deals)}.</p>
+            <p className="text-sm font-medium text-amber-500 mt-1" data-testid="planning-quarter-note">Quarter plan totals {formatNumber(planQuarterDealsTotal)}, annual total {formatNumber(planSource.deals)}.</p>
+          )}
+          {planQuarterGciTotal !== null && planSource.gci !== null && Math.abs(planQuarterGciTotal - planSource.gci) > 5 && (
+            <p className="text-sm font-medium text-amber-500 mt-1">Quarter plan GCI totals {formatCurrency(planQuarterGciTotal)}, annual GCI {formatCurrency(planSource.gci)}.</p>
+          )}
+          {planSplit && !planSplit.hasQuarterDeals && (
+            <p className="text-xs text-muted-foreground mt-1">No quarter plan filled in yet, so the breakdown below is an even split of the annual plan.</p>
           )}
         </div>
       )}
@@ -659,15 +691,22 @@ const Goals = () => {
         <DialogContent className="border-gold/20 bg-card max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="text-gold font-display text-xl">
-              {editingOnBehalf ? `Set ${viewingAgentName}'s ${currentYear} Goals` : `Set Your ${currentYear} Goals`}
+              {lockedToPlan
+                ? `${currentYear} Planning Assumptions`
+                : editingOnBehalf ? `Set ${viewingAgentName}'s ${currentYear} Goals` : `Set Your ${currentYear} Goals`}
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-6 pt-4">
+            {lockedToPlan && (
+              <p className="text-xs text-muted-foreground rounded-md border border-gold/30 bg-gold/5 p-2">
+                Volume, deals and GCI come from {currentYear} Business Planning and can only be changed there. You can still save the assumptions below.
+              </p>
+            )}
             <div className="space-y-2">
               <Label htmlFor="annual-volume">Annual Volume Goal</Label>
               <div className="flex items-center gap-3">
                 <DollarSign className="h-5 w-5 text-gold shrink-0" />
-                <Input id="annual-volume" type="number" min="0" step="1" placeholder="e.g., 5000000" value={formData.volume_goal} onChange={(e) => setFormData({ ...formData, volume_goal: e.target.value })} />
+                <Input id="annual-volume" type="number" min="0" step="1" placeholder="e.g., 5000000" value={formData.volume_goal} disabled={lockedToPlan} onChange={(e) => setFormData({ ...formData, volume_goal: e.target.value })} />
               </div>
             </div>
             {/* Calculation inputs section */}
@@ -692,7 +731,7 @@ const Goals = () => {
                         const split = parseFloat(newFormData.split_percent) || 0;
                         const calculatedGci = deals * price * (commission / 100) * (split / 100);
                         newFormData.gci_goal = Math.round(calculatedGci).toString();
-                        setFormData(newFormData);
+                        setFormData(lockedToPlan ? { ...newFormData, gci_goal: formData.gci_goal } : newFormData);
                       }}
                       className="text-sm"
                     />
@@ -715,7 +754,7 @@ const Goals = () => {
                         const split = parseFloat(newFormData.split_percent) || 0;
                         const calculatedGci = deals * price * (commission / 100) * (split / 100);
                         newFormData.gci_goal = Math.round(calculatedGci).toString();
-                        setFormData(newFormData);
+                        setFormData(lockedToPlan ? { ...newFormData, gci_goal: formData.gci_goal } : newFormData);
                       }}
                       className="text-sm"
                     />
@@ -739,7 +778,7 @@ const Goals = () => {
                         const split = parseFloat(e.target.value) || 0;
                         const calculatedGci = deals * price * (commission / 100) * (split / 100);
                         newFormData.gci_goal = Math.round(calculatedGci).toString();
-                        setFormData(newFormData);
+                        setFormData(lockedToPlan ? { ...newFormData, gci_goal: formData.gci_goal } : newFormData);
                       }}
                       className="text-sm"
                     />
@@ -756,6 +795,7 @@ const Goals = () => {
                 <Input
                   type="number"
                   placeholder="e.g., 24"
+                  disabled={lockedToPlan}
                   value={formData.deals_goal}
                   onChange={(e) => {
                     const newFormData = { ...formData, deals_goal: e.target.value };
@@ -776,19 +816,20 @@ const Goals = () => {
             </div>
             
             <div className="space-y-2">
-              <Label className="text-foreground">Annual GCI Goal (auto-calculated)</Label>
+              <Label className="text-foreground">{lockedToPlan ? 'Annual GCI Goal' : 'Annual GCI Goal (auto-calculated)'}</Label>
               <div className="flex items-center gap-3">
                 <DollarSign className="h-5 w-5 text-gold" />
                 <Input
                   type="number"
                   placeholder="e.g., 150000"
                   value={formData.gci_goal}
+                  disabled={lockedToPlan}
                   onChange={(e) => setFormData({ ...formData, gci_goal: e.target.value })}
                   className="text-lg"
                 />
               </div>
               <p className="text-xs text-muted-foreground">
-                Based on {formData.deals_goal || 0} deals × {formatCurrency(parseInt(formData.avg_sale_price || '0'))} × {formData.commission_rate || 0}% × {formData.split_percent || 0}% split
+                {lockedToPlan ? `From ${currentYear} Business Planning. For reference: ` : 'Based on '}{formData.deals_goal || 0} deals × {formatCurrency(parseInt(formData.avg_sale_price || '0'))} × {formData.commission_rate || 0}% × {formData.split_percent || 0}% split
               </p>
             </div>
 
@@ -846,7 +887,7 @@ const Goals = () => {
               className="w-full bg-gold text-gold-foreground hover:bg-gold/90"
               disabled={saving || (!formData.volume_goal && !formData.deals_goal && !formData.gci_goal)}
             >
-              {saving ? 'Saving…' : 'Save Goals'}
+              {saving ? 'Saving…' : lockedToPlan ? 'Save Assumptions' : 'Save Goals'}
             </Button>
           </div>
         </DialogContent>
@@ -914,14 +955,16 @@ const Goals = () => {
                   Goal Breakdown
                 </CardTitle>
                 <div className="flex items-center gap-2">
-                  <Button 
-                    variant="outline" 
-                    size="sm" 
-                    onClick={resetToEvenDistribution}
-                    className="text-xs"
-                  >
-                    Reset to Even
-                  </Button>
+                  {!lockedToPlan && (
+                    <Button 
+                      variant="outline" 
+                      size="sm" 
+                      onClick={resetToEvenDistribution}
+                      className="text-xs"
+                    >
+                      Reset to Even
+                    </Button>
+                  )}
                   <Select value={breakdownView} onValueChange={(v: 'monthly' | 'quarterly') => setBreakdownView(v)}>
                     <SelectTrigger className="w-[140px]">
                       <SelectValue />
@@ -933,7 +976,7 @@ const Goals = () => {
                   </Select>
                 </div>
               </div>
-              <p className="text-xs text-muted-foreground mt-2">Click on any value to edit it</p>
+              <p className="text-xs text-muted-foreground mt-2">{lockedToPlan ? `From the quarter plan in ${currentYear} Business Planning — each quarter is spread evenly over its three months.` : 'Click on any value to edit it'}</p>
             </CardHeader>
             <CardContent>
               {breakdownView === 'monthly' ? (
@@ -942,7 +985,7 @@ const Goals = () => {
                     <div 
                       key={month} 
                       className="p-3 rounded-lg bg-background/50 border border-primary/10 hover:border-gold/30 transition-colors cursor-pointer"
-                      onClick={() => setEditingMonth(editingMonth === index ? null : index)}
+                      onClick={() => { if (!lockedToPlan) setEditingMonth(editingMonth === index ? null : index); }}
                     >
                       <p className="text-sm font-medium text-foreground mb-2">{month}</p>
                       {editingMonth === index ? (
@@ -1018,7 +1061,7 @@ const Goals = () => {
                       <div 
                         key={quarter} 
                         className="p-4 rounded-lg bg-background/50 border border-primary/10 hover:border-gold/30 transition-colors cursor-pointer"
-                        onClick={() => setEditingQuarter(editingQuarter === index ? null : index)}
+                        onClick={() => { if (!lockedToPlan) setEditingQuarter(editingQuarter === index ? null : index); }}
                       >
                         <p className="text-sm font-medium text-foreground mb-3">{quarter}</p>
                         {editingQuarter === index ? (
