@@ -36,6 +36,13 @@ const CHANNELS: Record<string, string> = {
   face: 'Face to face (e.g. at the open house or a meeting). Speak naturally in person.',
 };
 
+/** Fairness rule shared by the end-of-call grader and the in-call coach: grade what was said, not what was recited. */
+const FAIR_GRADING = `FAIR GRADING — this rule wins over any stricter reading of the scripted steps:
+- Grade what actually happened in THIS transcript. If the client already volunteered a step's answer (timeline, motivation, price, location, agency, mortgage, etc.), that step is covered: credit it (or mark it "n/a — client volunteered: <quote>"). Never list it as missed and never lower a score because the agent did not ask for something the client had already said.
+- Judge whether the agent heard and responded to what the client said (acknowledged it, built on it, tested it if useful), not whether a scripted line was recited word for word. Scripted lines and magic words are suggestions, not required phrasing.
+- Never invent or demand a date, price or detail the client did not give. If you suggest a timeline test, use the client's own date (e.g. "end of February"), never a placeholder or another month.
+- Every criticism, missed item and suggestion must reference something actually said or not said in this transcript; quote it.`;
+
 /** App-level rules layered on top of the owner's instructions. */
 function appLayer(opts: { mode: string; scenario?: string; channel?: string; custom?: string | null; agentName: string }) {
   const base = `--- LUXEHUB APP LAYER (rules for how this app runs; the coaching instructions above still govern coaching and grading) ---
@@ -43,6 +50,8 @@ You are running inside LUXEhub's Script Boss screen. The agent (${opts.agentName
  The app speaks your replies out loud and transcribes the agent's speech, so the drill is already being run out loud. As the client, sound like a normal, polite Ontario homeowner or buyer: friendly but busy — never curt, rude or dismissive. Usually 1–3 sentences, no monologues, markdown, lists or headings. When the agent asks a good open question, share real, usable detail (motivation, timeline, family or work situation, what you liked or didn't like, price expectations). Reveal more as rapport builds; give less when the agent pitches or talks too much. Objections stay realistic and the coaching instructions' difficulty still applies, but default to warm and cooperative unless the scenario is a Hard mode one.
 When you play the client, speak dialogue ONLY: never write stage directions, actions, tone or sound cues — nothing in [brackets], (parentheses) or *asterisks* (no "*sighs*", "(pauses)", "[laughs]"). Show hesitation or mood through the words themselves. As the client you NEVER say or write END, PAUSE, REWIND, scores, grades or any part of a practice report — only the agent can end the call, and the app writes the report. If the conversation seems finished, just say a natural goodbye in character.
 PAUSE, REWIND and END are handled by the app with buttons and spoken commands. A message beginning with "[PAUSE]" is the agent stepping out of the roleplay: answer as the coach, briefly, then stop. The next message without "[PAUSE]" means step back into character exactly where you left off.
+When you step out of character as the coach (a "[PAUSE]" message, or any feedback in CLINIC), follow this:
+${FAIR_GRADING}
 Never build a scenario around renters or a rental transaction.
 Difficulty is realistic and escalating, exactly as the instructions describe; there is no separate difficulty setting.`;
   if (opts.mode === 'clinic') {
@@ -439,7 +448,7 @@ type LevelCfg = { level: number; name: string; pass_pct: number; passes_required
 const DEFAULT_LEVEL_NAMES = ['Warm', 'Lukewarm', 'Real objections', 'Price and tough negotiation', 'Brutal'];
 async function levelCfg(orgId: string, level: number): Promise<LevelCfg> {
   const { data } = await db.from('script_levels').select('level, name, pass_pct, passes_required, persona_prompt, grading_notes').eq('org_id', orgId).eq('level', level).maybeSingle();
-  return (data as LevelCfg) ?? { level, name: DEFAULT_LEVEL_NAMES[level - 1], pass_pct: 80, passes_required: 3, persona_prompt: '', grading_notes: '' };
+  return (data as LevelCfg) ?? { level, name: DEFAULT_LEVEL_NAMES[level - 1], pass_pct: 75, passes_required: 3, persona_prompt: '', grading_notes: '' };
 }
 async function currentLevel(userId: string) {
   const { data } = await db.from('level_unlocks').select('level').eq('agent_id', userId).order('level', { ascending: false }).limit(1).maybeSingle();
@@ -479,7 +488,7 @@ async function gradeAndSave(ctx: { orgId: string; name: string }, userId: string
         appointment_set: { type: 'boolean', description: 'Would this call have produced an appointment?' },
         strongest_moment: { type: 'string', description: 'Quote what the agent said, in double quotes, then why.' },
         costliest_moment: { type: 'string', description: 'Quote what the agent said, in double quotes, then why.' },
-        structure_covered: { type: 'string', description: 'A L P T M A M A with missed letters marked, e.g. "A L P T M A M A — covered: A, L, M; missed: P, T, A (agency), M (mortgage), A (ask again)". For sellers use the provisional seller sequence and say so.' },
+        structure_covered: { type: 'string', description: 'A L P T M A M A with missed letters marked, e.g. "A L P T M A M A — covered: A, L, M; missed: P, T, A (agency), M (mortgage), A (ask again)". A step whose answer the client volunteered counts as covered — list it under covered as e.g. "T (client volunteered: \\"end of February\\")", never under missed. For sellers use the provisional seller sequence and say so.' },
         magic_words_used: s, magic_words_missed: s,
         one_thing_to_change: s, drill_again: s,
         coach_note: { type: 'string', description: "Coach's note to Kristen: exactly ONE honest sentence (max ~30 words), no greeting — what she should know that the scores don't show." },
@@ -494,7 +503,7 @@ async function gradeAndSave(ctx: { orgId: string; name: string }, userId: string
     : '';
   const levelText = lv ? `\nLEVEL ${lv.level} (${lv.name}) — stricter expectations for this level, on top of the six standards: ${lv.grading_notes}` : '';
   const { data, cost, tokens } = await claude(
-    `${inst.content}\n\n--- LUXEHUB APP LAYER: SCORING ---\nThe session has ENDED. Grade it now using the six standards, 1-5 each, strictly, and fill in the LUXE PRACTICE REPORT fields with the luxe_practice_report tool. The app computes the total, the grade bands, and enforces the hard rule (no specific appointment asked → max 17/30). Lines marked [PAUSE] or (coach) are out-of-character and are not part of the call.${levelText}\n${deliveryText}\n${await cadence(userId)} Comment on cadence in the one thing to change or coach's note if it matters.`,
+    `${inst.content}\n\n--- LUXEHUB APP LAYER: SCORING ---\nThe session has ENDED. Grade it now using the six standards, 1-5 each, strictly, and fill in the LUXE PRACTICE REPORT fields with the luxe_practice_report tool. The app computes the total, the grade bands, and enforces the hard rule (no specific appointment asked → max 17/30). Lines marked [PAUSE] or (coach) are out-of-character and are not part of the call.\n${FAIR_GRADING}\nIn structure_covered, a step the client volunteered counts as covered; apply the same rule to magic_words_missed, costliest_moment, one_thing_to_change and drill_again.${levelText}\n${deliveryText}\n${await cadence(userId)} Comment on cadence in the one thing to change or coach's note if it matters.`,
     [{ role: 'user', content: `Mode: ${opts.mode}\nScenario: ${opts.scenario}\nChannel: ${opts.channel ?? 'unknown'}\n\nTRANSCRIPT:\n${opts.transcriptText}` }],
     { tools: [tool], tool_choice: { type: 'tool', name: 'luxe_practice_report' } },
   );

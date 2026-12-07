@@ -10,11 +10,11 @@ export type LevelSession = { id: string; user_id: string; level: number | null; 
 export type PracticeGoal = { id: string; agent_id: string; goal_type: 'clear_levels' | 'reach_level' | 'passes_in_period'; target: number; start_date: string; due_date: string; status: string; created_by: string | null };
 
 export const DEFAULT_LEVELS: Omit<ScriptLevel, 'id' | 'persona_prompt' | 'grading_notes'>[] = [
-  { level: 1, name: 'Warm', description: 'Past clients and sphere, happy to hear from you.', pass_pct: 80, passes_required: 3 },
-  { level: 2, name: 'Lukewarm', description: 'Mild hesitation: "we\'re just looking".', pass_pct: 80, passes_required: 3 },
-  { level: 3, name: 'Real objections', description: '"Our friend is an agent", "why pay full commission".', pass_pct: 80, passes_required: 3 },
-  { level: 4, name: 'Price and tough negotiation', description: 'Commission reduction, a seller who wants to overprice.', pass_pct: 80, passes_required: 3 },
-  { level: 5, name: 'Brutal', description: 'Angry expireds, FSBOs who hang up, confrontational prospects.', pass_pct: 80, passes_required: 3 },
+  { level: 1, name: 'Warm', description: 'Past clients and sphere, happy to hear from you.', pass_pct: 75, passes_required: 3 },
+  { level: 2, name: 'Lukewarm', description: 'Mild hesitation: "we\'re just looking".', pass_pct: 75, passes_required: 3 },
+  { level: 3, name: 'Real objections', description: '"Our friend is an agent", "why pay full commission".', pass_pct: 75, passes_required: 3 },
+  { level: 4, name: 'Price and tough negotiation', description: 'Commission reduction, a seller who wants to overprice.', pass_pct: 75, passes_required: 3 },
+  { level: 5, name: 'Brutal', description: 'Angry expireds, FSBOs who hang up, confrontational prospects.', pass_pct: 75, passes_required: 3 },
 ];
 
 export function currentLevelOf(unlocks: LevelUnlock[], agentId: string) {
